@@ -70,6 +70,43 @@ class NumberDeclaredCapacityTest {
         }
     }
 
+    @Test void declaredNegativeScaleCountsCoefficientDigitsAfterRounding() throws Exception {
+        for (String connector : new String[]{"oracle-connector/", "dameng-connector/", "yashandb-connector/"}) {
+            TapNumber target = runtimeType(connector, connector.equals("yashandb-connector/")
+                    ? "NUMBER($precision,$scale)" : "NUMBER[($precision,$scale)]", "NUMBER(10,-2)");
+            assertEquals(Boolean.TRUE, target.getPrecisionDeclared());
+            assertEquals(Boolean.TRUE, target.getScaleDeclared());
+            assertEquals(-2, target.getScale());
+            for (boolean enforced : new boolean[]{false, true}) {
+                for (String[] pair : new String[][]{
+                        {"999999999900", "999999999900"}, {"-999999999900", "-999999999900"},
+                        {"1E+10", "10000000000"}, {"0", "0"},
+                        {"12345", "12300"}, {"12350", "12400"}, {"-12350", "-12400"},
+                        {"999999999949", "999999999900"}}) {
+                    BigDecimal expected = new BigDecimal(pair[1]).setScale(-2);
+                    assertEquals(expected, TapNumberFilterCompatibilityTest.throughFilters(
+                            enforced, new BigDecimal(pair[0]), target), connector + Arrays.toString(pair));
+                }
+                for (String text : new String[]{"1E+12", "-1E+12", "999999999950", "-999999999950"})
+                    assertThrows(ArithmeticException.class, () -> TapNumberFilterCompatibilityTest
+                            .throughFilters(enforced, new BigDecimal(text), target), connector + text);
+            }
+        }
+    }
+
+    @Test void literalScaleCeilingStillCountsExponentDigitsForDeclaredPrecision() throws Exception {
+        TapNumber target = runtimeType("hana-connector/", "DECIMAL($precision)", "DECIMAL(34)");
+        assertEquals(Boolean.TRUE, target.getPrecisionDeclared());
+        assertEquals(Boolean.FALSE, target.getScaleDeclared());
+        assertEquals(0, target.getScaleUpperLimit());
+        for (boolean enforced : new boolean[]{false, true}) {
+            assertEquals(new BigDecimal("1E+33"), TapNumberFilterCompatibilityTest
+                    .throughFilters(enforced, new BigDecimal("1E+33"), target));
+            assertThrows(ArithmeticException.class, () -> TapNumberFilterCompatibilityTest
+                    .throughFilters(enforced, new BigDecimal("1E+34"), target));
+        }
+    }
+
     @Test void unresolvedCoefficientFloatUsesBinaryWidthWithoutDeclaration() {
         for (boolean enforced : new boolean[]{false, true}) {
             TapNumber single = new TapCoefficientFloat().bit(32);

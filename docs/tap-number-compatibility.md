@@ -47,8 +47,12 @@ apply after conversion, so rounding carry that exceeds a declared capacity is re
 `precisionDeclared`, `scaleDeclared` and `boundsDeclared` distinguish hard constraints
 from matching hints. Mapping precision/scale ranges, prefer values and defaults
 remain available for type matching, but do not by themselves impose record-level
-rounding or capacity checks. Parsed DDL precision/scale parameters impose total-digit
-validation and exact scale alignment (including padding). A selected literal spec
+rounding or capacity checks. Parsed DDL precision/scale parameters impose coefficient
+precision validation after exact scale alignment (including padding). Declared negative
+scale rounds to positions left of the decimal point: NUMBER(10,-2) accepts
+999999999900, but rejects 1E+12 and a rounding carry to that value. Without declared
+scale, DDL precision also counts integer zeros implied by a negative input scale;
+NUMBER(10) rejects 1E+10. A selected literal spec
 scale is instead recorded as `scaleUpperLimit`: conversion rounds only when the
 input scale exceeds that limit and never adds zeros. A literal is selected only
 when no DDL parameter, prefer value or default overrides it. In particular, money
