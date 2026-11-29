@@ -36,7 +36,8 @@ public class TapNumberValue extends AbsBasicTapValue<Double, TapNumber> {
 
     public void setNumberValue(Number value) {
         if (value == null || value instanceof Double) {
-            setValue((Double) value);
+            this.numberValue = null;
+            this.value = (Double) value;
         } else {
             // Reject unsupported mutable/custom Number implementations at the API boundary,
             // rather than failing later during event serialization.
@@ -62,6 +63,12 @@ public class TapNumberValue extends AbsBasicTapValue<Double, TapNumber> {
 
     @Override
     public void setValue(Double value) {
+        // Bean mappers may write both numberValue and its lossy Double view, in
+        // either order. Reassigning that same view must not erase the exact value.
+        // Use setNumberValue to explicitly replace its numeric representation.
+        if (numberValue != null && value != null
+                && Double.doubleToLongBits(numberValue.doubleValue()) == Double.doubleToLongBits(value))
+            return;
         this.numberValue = null;
         this.value = value;
     }

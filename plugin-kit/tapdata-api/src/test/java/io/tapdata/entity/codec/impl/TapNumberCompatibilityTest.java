@@ -58,6 +58,23 @@ class TapNumberCompatibilityTest {
         assertEquals(4d, new TapNumberValue(4d).getValue());
     }
 
+    @Test void directBeanJsonPreservesExactPayloadRegardlessOfPropertyOrder() {
+        BigDecimal exact = new BigDecimal("9007199254740993.00100");
+        TapNumberValue input = TapNumberValue.ofNumber(exact);
+        TapNumberValue restored = com.alibaba.fastjson.JSON.parseObject(
+                com.alibaba.fastjson.JSON.toJSONString(input), TapNumberValue.class);
+        assertEquals(exact, restored.getNumberValue());
+        for (String json : new String[]{
+                "{\"numberValue\":9007199254740993.00100,\"value\":9.007199254740994E15}",
+                "{\"value\":9.007199254740994E15,\"numberValue\":9007199254740993.00100}"}) {
+            assertEquals(exact, com.alibaba.fastjson.JSON.parseObject(json, TapNumberValue.class).getNumberValue());
+        }
+        input.setValue(exact.doubleValue());
+        assertEquals(exact, input.getNumberValue());
+        input.setNumberValue(exact.doubleValue());
+        assertInstanceOf(Double.class, input.getNumberValue());
+    }
+
     @Test void parsesDecimalTextWithoutDoubleAndKeepsSpecialValues() {
         assertEquals(new BigDecimal("9007199254740993.00"), to.toTapValue("9007199254740993.00", null).getNumberValue());
         assertEquals(Double.POSITIVE_INFINITY, to.toTapValue("Infinity", null).getValue());

@@ -70,6 +70,39 @@ class TapNumberSerializationTest {
         }
     }
 
+    public static class NamingProbe { public String camelCase = "host"; }
+
+    @Test void jsonWritesLiveHostRegistrationsAndGlobalNamingAlongsideExactNumbers() {
+        com.alibaba.fastjson.serializer.SerializeConfig global = com.alibaba.fastjson.serializer.SerializeConfig.getGlobalInstance();
+        com.alibaba.fastjson.serializer.ObjectSerializer previous = global.get(HostValue.class);
+        com.alibaba.fastjson.serializer.ObjectSerializer concreteWriter = global.get(ConcreteHostValue.class);
+        com.alibaba.fastjson.PropertyNamingStrategy naming = global.propertyNamingStrategy;
+        com.alibaba.fastjson.serializer.ObjectSerializer numberWriter = global.get(TapNumberValue.class);
+        try {
+            global.put(HostValue.class, (serializer, object, fieldName, fieldType, features) -> serializer.write("before"));
+            JsonParser parser = new JsonParserImpl();
+            HostEnvelope event = new HostEnvelope();
+            event.host = new ConcreteHostValue();
+            event.number = TapNumberValue.ofNumber(new BigDecimal("9007199254740993.00100"));
+            global.put(ConcreteHostValue.class, (serializer, object, fieldName, fieldType, features) -> serializer.write("after"));
+            for (String json : new String[]{parser.toJson(event), parser.toJsonWithClass(event),
+                    new String(parser.toJsonBytes(event), java.nio.charset.StandardCharsets.UTF_8)}) {
+                assertEquals("after", com.alibaba.fastjson.JSON.parseObject(json, com.alibaba.fastjson.parser.Feature.DisableSpecialKeyDetect).getString("host"));
+                assertTrue(json.contains("9007199254740993.00100"));
+            }
+            global.put(ConcreteHostValue.class, (serializer, object, fieldName, fieldType, features) -> serializer.write("replacement"));
+            assertEquals("\"replacement\"", parser.toJson(event.host));
+            global.propertyNamingStrategy = com.alibaba.fastjson.PropertyNamingStrategy.SnakeCase;
+            assertEquals(com.alibaba.fastjson.JSON.toJSONString(new NamingProbe()), parser.toJson(new NamingProbe()));
+            assertTrue(parser.toJson(new NamingProbe()).contains("camel_case"));
+            assertSame(numberWriter, global.get(TapNumberValue.class));
+        } finally {
+            global.put(HostValue.class, previous);
+            global.put(ConcreteHostValue.class, concreteWriter);
+            global.propertyNamingStrategy = naming;
+        }
+    }
+
     @Test void binaryDeclarationSurvivesCloneJsonAndV2() {
         JsonParser parser = new JsonParserImpl();
         for (TapNumber schema : new TapNumber[]{new TapNumber(),

@@ -8,7 +8,10 @@ New producers use `ofNumber(number)` / `setNumberValue(number)`; new consumers u
 `getNumberValue()`. Supported payloads are BigDecimal, BigInteger, Long, Integer,
 Short, Byte, Float and Double. Unsupported Number implementations are rejected by
 this new API before they reach serialization. Exactly one payload slot is active;
-every setter clears the previous payload, including null assignments. Instances
+assigning a different Double or null clears the previous payload. Reassigning the
+same Double view through `setValue`/`value` preserves an exact payload, so Bean
+mappers cannot overwrite it with its own rounded view. Use `setNumberValue` to
+explicitly replace the representation, even with the same Double view. Instances
 are mutable and not thread safe.
 
 The legacy `getValue()` returns a Double view and never throws solely because the
@@ -113,7 +116,9 @@ value, representation and metadata through nested events and repeated recovery.
 The runner's JsonParser uses instance-local numeric adapters, without replacing
 Fastjson's global numeric adapters. Read paths consult live host/global deserializer
 registrations, including registrations added or replaced after parser construction
-and class-aware reads; the exact TapNumberValue adapter remains local. Fastjson
+and class-aware reads. Write paths delegate non-numeric types to the live global
+SerializeConfig, retaining custom writers, filters and property naming strategies;
+the exact TapNumberValue adapter remains local. Fastjson
 retains its existing bean/field adapter caching behavior after first use. Finite legacy Double payloads retain a numeric
 `value`; exact representations use a `numberType` and textual number in a `value`
 object. Non-finite floats and signed zero also use this explicit form. Numeric
@@ -124,7 +129,10 @@ codec removes redundant numeric parsing from the serialization path.
 
 Direct Fastjson calls and other JSON libraries continue using their own adapters;
 the legacy value getter exposes a Double view; bean introspection may also expose
-the new numberValue property. Their JSON shape is not the runner transport format.
+the new numberValue property. Reassigning the Double view after numberValue does
+not erase the exact payload, independent of the JSON property order. Their JSON
+shape is not the runner transport format and does not promise the original Number
+subtype or special float representation.
 Use the runner's JsonParser for exact-number transport. JsonParser retains its existing convention of disabling
 circular-reference detection; it is not an object-identity/cyclic-graph transport.
 

@@ -58,9 +58,15 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
         if (scale != null) decimal = decimal.setScale(scale, integerTarget
                 ? RoundingMode.DOWN : RoundingMode.HALF_UP);
         checkBounds(decimal, type, value);
-        if (!Boolean.FALSE.equals(type.getPrecisionDeclared()) && type.getPrecision() != null
-                && decimal.precision() > type.getPrecision())
-            throw new ArithmeticException("Number exceeds target precision: " + value);
+        if (!Boolean.FALSE.equals(type.getPrecisionDeclared()) && type.getPrecision() != null) {
+            long digits = decimal.precision();
+            // Parsed DDL capacity includes integer zeros represented by a negative scale.
+            // Keep the significant-digit contract for old/manual schemas (flag == null).
+            if (Boolean.TRUE.equals(type.getPrecisionDeclared()) && decimal.signum() != 0)
+                digits -= Math.min((long) decimal.scale(), 0L);
+            if (digits > type.getPrecision())
+                throw new ArithmeticException("Number exceeds target precision: " + value);
+        }
         if (scale == null && !Boolean.TRUE.equals(type.getFixed()))
             return value;
         return integerTarget ? narrowInteger(decimal, type) : decimal;

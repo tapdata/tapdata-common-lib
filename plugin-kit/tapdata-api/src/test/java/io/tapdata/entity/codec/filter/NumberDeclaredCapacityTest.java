@@ -53,6 +53,23 @@ class NumberDeclaredCapacityTest {
         }
     }
 
+    @Test void declaredPrecisionCountsNegativeScaleIntegerDigits() throws Exception {
+        TapNumber target = runtimeType("oracle-connector/", "NUMBER($precision)", "NUMBER(10)");
+        for (boolean enforced : new boolean[]{false, true}) {
+            for (String text : new String[]{"1E+10", "-1E+10", "1E+2147483647"})
+                assertThrows(ArithmeticException.class, () -> TapNumberFilterCompatibilityTest
+                        .throughFilters(enforced, new BigDecimal(text), target));
+            for (String text : new String[]{"1E+9", "-1E+9", "9999999999", "0.1234567890", "0E+2147483647"}) {
+                BigDecimal input = new BigDecimal(text);
+                assertEquals(input, TapNumberFilterCompatibilityTest.throughFilters(enforced, input, target));
+            }
+            assertEquals(10000000000L, TapNumberFilterCompatibilityTest.throughFilters(enforced, 1E10d, target));
+            BigDecimal manualValue = new BigDecimal("1E+10");
+            assertEquals(manualValue, TapNumberFilterCompatibilityTest.throughFilters(
+                    enforced, manualValue, new TapNumber().precision(10)));
+        }
+    }
+
     @Test void unresolvedCoefficientFloatUsesBinaryWidthWithoutDeclaration() {
         for (boolean enforced : new boolean[]{false, true}) {
             TapNumber single = new TapCoefficientFloat().bit(32);

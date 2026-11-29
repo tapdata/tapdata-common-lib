@@ -23,7 +23,20 @@ import java.util.List;
 @Implementation(JsonParser.class)
 public class JsonParserImpl implements JsonParser {
     // Numeric adapters stay local; other adapters come from live host registrations.
-    private final SerializeConfig numberSerializeConfig = new SerializeConfig();
+    private final SerializeConfig numberSerializeConfig = new SerializeConfig() {
+        @Override
+        public com.alibaba.fastjson.serializer.ObjectSerializer getObjectWriter(Class<?> clazz) {
+            return getObjectWriter(clazz, true);
+        }
+
+        @Override
+        public com.alibaba.fastjson.serializer.ObjectSerializer getObjectWriter(Class<?> clazz, boolean create) {
+            // Delegate bean creation as well as adapter lookup so the host's naming
+            // strategy, filters and live writer replacements retain their old behavior.
+            return clazz == TapNumberValue.class ? get(clazz)
+                    : SerializeConfig.getGlobalInstance().getObjectWriter(clazz, create);
+        }
+    };
     private final ParserConfig numberParserConfig = newNumberParserConfig();
     private static final String TAG = JsonParserImpl.class.getSimpleName();
 
