@@ -286,7 +286,7 @@ class TapNumberFilterCompatibilityTest {
 
     private TapNumber mysqlTarget(String expression, String dataType, Map<String, String> params) {
         io.tapdata.entity.mapping.type.TapNumberMapping mapping = new io.tapdata.entity.mapping.type.TapNumberMapping();
-        mapping.from(MysqlNumberSpecFixture.entry(expression));
+        mapping.from(NumberSpecFixture.find("mysql-connector/", expression).getJSONObject("entry"));
         return (TapNumber) mapping.toTapType(dataType, params);
     }
 

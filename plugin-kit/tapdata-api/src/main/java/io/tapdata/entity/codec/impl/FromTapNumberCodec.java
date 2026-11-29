@@ -10,6 +10,8 @@ import io.tapdata.entity.schema.type.TapCoefficientFloat;
 import io.tapdata.entity.schema.value.TapNumberValue;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.RoundingMode;
 
 @Implementation(value = FromTapValueCodec.class, type = TapDefaultCodecs.TAP_NUMBER_VALUE, buildNumber = 0)
 public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
@@ -31,41 +33,11 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
                 || type instanceof TapFloat
                 || type instanceof TapDouble
                 || type instanceof TapCoefficientFloat;
-        boolean float32 = type instanceof TapFloat
-                || (!(type instanceof TapDouble)
-                    && Integer.valueOf(32).equals(type.getBit()));
-        boolean nonFinite = (value instanceof Double || value instanceof Float)
-                && !Double.isFinite(value.doubleValue());
-        if (nonFinite) {
-            if (floating) {
-                if (float32) return value.floatValue();
-                return value.doubleValue();
-            }
-            if (type.getScale() == null && !Boolean.TRUE.equals(type.getFixed())
-                    && type.getMinValue() == null && type.getMaxValue() == null
-                    && type.getPrecision() == null && type.getBit() == null && !Boolean.TRUE.equals(type.getUnsigned()))
-                return value;
+        if (floating) return fromBinaryNumber(value, type);
+        if (isUnconstrained(type)) return value;
+        // Double payloads have already taken the legacy path.
+        if (value instanceof Float && !Float.isFinite(value.floatValue()))
             throw new ArithmeticException("Non-finite number cannot be converted to a constrained decimal or integer");
-        }
-        if (!floating && type.getScale() == null && !Boolean.TRUE.equals(type.getFixed())
-                && type.getMinValue() == null && type.getMaxValue() == null
-                && type.getPrecision() == null && type.getBit() == null && !Boolean.TRUE.equals(type.getUnsigned()))
-            return value;
-        if (floating) {
-            // Mapping min/max serve type matching and may be derived from decimal precision
-            // or integer widths. Floating conversion uses IEEE capacity, not those bounds
-            // (including explicit mapping bounds), and does not apply decimal scale.
-            if (float32) {
-                float result = value.floatValue();
-                if (!Float.isFinite(result)) throw new ArithmeticException("Float overflow: " + value);
-                checkFloatingUnsigned(type, value);
-                return result;
-            }
-            double result = value.doubleValue();
-            if (!Double.isFinite(result)) throw new ArithmeticException("Double overflow: " + value);
-            checkFloatingUnsigned(type, value);
-            return result;
-        }
         BigDecimal decimal = toDecimal(value);
         Integer scale = Boolean.FALSE.equals(type.getScaleDeclared()) ? null : type.getScale();
         // A preferred width is a matching hint too; it cannot force integer narrowing.
@@ -84,19 +56,30 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
                 && (type.getScale() == null || type.getScale() == 0);
         // Validate the converted value: rounding can carry into an overflowing digit.
         if (scale != null) decimal = decimal.setScale(scale, integerTarget
-                ? java.math.RoundingMode.DOWN : java.math.RoundingMode.HALF_UP);
+                ? RoundingMode.DOWN : RoundingMode.HALF_UP);
         checkBounds(decimal, type, value);
         if (!Boolean.FALSE.equals(type.getPrecisionDeclared()) && type.getPrecision() != null
                 && decimal.precision() > type.getPrecision())
             throw new ArithmeticException("Number exceeds target precision: " + value);
         if (scale == null && !Boolean.TRUE.equals(type.getFixed()))
             return value;
+        return integerTarget ? narrowInteger(decimal, type) : decimal;
+    }
+
+    private boolean isUnconstrained(TapNumber type) {
+        return type.getScale() == null && !Boolean.TRUE.equals(type.getFixed())
+                && type.getMinValue() == null && type.getMaxValue() == null
+                && type.getPrecision() == null && type.getBit() == null
+                && !Boolean.TRUE.equals(type.getUnsigned());
+    }
+
+    private Number narrowInteger(BigDecimal decimal, TapNumber type) {
         // An integer width without bounds does not impose an inferred 64-bit limit.
-        if (integerTarget && type.getMinValue() == null && type.getMaxValue() == null) {
-            java.math.BigInteger integer = decimal.toBigIntegerExact();
+        if (type.getMinValue() == null && type.getMaxValue() == null) {
+            BigInteger integer = decimal.toBigIntegerExact();
             return integer.bitLength() <= 63 ? (Number) integer.longValueExact() : integer;
         }
-        if (integerTarget && type.getMinValue() != null && type.getMaxValue() != null) {
+        if (type.getMinValue() != null && type.getMaxValue() != null) {
             BigDecimal min = type.getMinValue();
             BigDecimal max = type.getMaxValue();
             if (min.compareTo(BigDecimal.valueOf(Byte.MIN_VALUE)) >= 0 && max.compareTo(BigDecimal.valueOf(Byte.MAX_VALUE)) <= 0)
@@ -109,6 +92,29 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
                 return decimal.longValueExact();
         }
         return decimal;
+    }
+
+    private Number fromBinaryNumber(Number value, TapNumber type) {
+        boolean float32 = type instanceof TapFloat
+                || (!(type instanceof TapDouble) && Integer.valueOf(32).equals(type.getBit()));
+        // Preserve non-finite Float payloads. Finite payloads must not overflow.
+        boolean nonFinite = value instanceof Float && !Float.isFinite(value.floatValue());
+        // Mapping bounds describe matching, not IEEE capacity. Check unsigned
+        // against the original value so negative underflow cannot hide its sign.
+        if (float32) {
+            float result = value.floatValue();
+            if (!nonFinite) {
+                if (!Float.isFinite(result)) throw new ArithmeticException("Float overflow: " + value);
+                checkFloatingUnsigned(type, value);
+            }
+            return result;
+        }
+        double result = value.doubleValue();
+        if (!nonFinite) {
+            if (!Double.isFinite(result)) throw new ArithmeticException("Double overflow: " + value);
+            checkFloatingUnsigned(type, value);
+        }
+        return result;
     }
 
     private void checkFloatingUnsigned(TapNumber type, Number value) {
@@ -128,13 +134,7 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
     // Preserve historical Java narrowing/saturation for old Double payloads, including overflow.
     // Only exact payloads use the checked conversion above.
     private Object fromLegacyDouble(TapNumberValue tapValue) {
-        if(tapValue == null)
-            return null;
-        io.tapdata.entity.schema.type.TapType tapType = tapValue.getTapType();
-        TapNumber tapNumber = null;
-        if(tapType instanceof TapNumber) {
-            tapNumber = (TapNumber) tapType;
-        }
+        TapNumber tapNumber = tapValue.getTapType();
         if(tapNumber != null) {
             Integer scale = tapNumber.getScale();
             if(scale == null || scale == 0) {
@@ -175,10 +175,9 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
         return tapValue.getValue();
     }
 
-
     private BigDecimal toDecimal(Number value) {
         if (value instanceof BigDecimal) return (BigDecimal) value;
-        if (value instanceof java.math.BigInteger) return new BigDecimal((java.math.BigInteger) value);
+        if (value instanceof BigInteger) return new BigDecimal((BigInteger) value);
         // Preserve integral precision; Float uses its shortest decimal representation,
         // rather than expanding its binary approximation via doubleValue().
         return new BigDecimal(value.toString());

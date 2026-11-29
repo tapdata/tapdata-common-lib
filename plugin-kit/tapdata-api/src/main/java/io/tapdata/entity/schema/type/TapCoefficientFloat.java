@@ -28,6 +28,7 @@ public class TapCoefficientFloat extends TapNumber {
                 .binaryFloat(getBinaryFloat())
                 .precisionDeclared(getPrecisionDeclared())
                 .scaleDeclared(getScaleDeclared())
+                .scaleUpperLimit(getScaleUpperLimit())
                 .boundsDeclared(getBoundsDeclared())
                 .cannotWrite(getCannotWrite());
     }

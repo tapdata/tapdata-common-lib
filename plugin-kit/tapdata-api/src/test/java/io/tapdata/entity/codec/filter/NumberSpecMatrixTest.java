@@ -1,6 +1,5 @@
 package io.tapdata.entity.codec.filter;
 
-import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import io.tapdata.entity.mapping.type.TapMapping;
 import io.tapdata.entity.schema.type.TapFloat;
@@ -8,7 +7,6 @@ import io.tapdata.entity.schema.type.TapDouble;
 import io.tapdata.entity.schema.type.TapNumber;
 import io.tapdata.entity.schema.value.TapNumberValue;
 import org.junit.jupiter.api.*;
-import java.io.InputStream;
 import java.math.*;
 import java.util.*;
 import java.util.stream.Stream;
@@ -20,22 +18,13 @@ class NumberSpecMatrixTest {
             "12345678901234567890.123456789", "1234567890123456789012345678901234", "1e39", "1e309"};
 
     @TestFactory Stream<DynamicTest> allNumericSpecsThroughBothFilters() throws Exception {
-        List<JSONObject> specs;
-        try (InputStream input = getClass().getResourceAsStream("/compat/number-specs.json")) {
-            specs = JSON.parseArray(new String(com.google.common.io.ByteStreams.toByteArray(input), java.nio.charset.StandardCharsets.UTF_8), JSONObject.class);
-        }
-        assertEquals(771, specs.size(), "Regenerate the inventory when connector specs change");
+        List<JSONObject> specs = NumberSpecFixture.load();
         return specs.stream().map(spec -> DynamicTest.dynamicTest(spec.getString("repo") + "/"
                 + spec.getString("path") + ":" + spec.getString("expression"), () -> checkSpec(spec)));
     }
 
     @TestFactory Stream<DynamicTest> numericSpecsAcceptOwnBoundsAndNeverPadLiteralScale() throws Exception {
-        List<JSONObject> specs;
-        try (InputStream input = getClass().getResourceAsStream("/compat/number-specs.json")) {
-            specs = JSON.parseArray(new String(com.google.common.io.ByteStreams.toByteArray(input),
-                    java.nio.charset.StandardCharsets.UTF_8), JSONObject.class);
-        }
-        assertEquals(771, specs.size());
+        List<JSONObject> specs = NumberSpecFixture.load();
         return specs.stream().map(spec -> DynamicTest.dynamicTest(spec.getString("path") + ":"
                 + spec.getString("expression"), () -> {
             TapNumber target = (TapNumber) TapMapping.build(spec.getJSONObject("entry"))
@@ -96,18 +85,15 @@ class NumberSpecMatrixTest {
                         assertEquals(expected, TapNumberFilterCompatibilityTest.throughFilters(enforced, input, target), text);
                     }
                 } else {
-                    // A decimal target must never silently narrow an exact payload to binary floating point.
-                    // Out-of-capacity values may fail; legal values must keep their decimal value after rounding.
-                    // This inventory is a structural/legacy check, not a capacity oracle.
-                    // Rejection of stress values is permitted here; independently specified
-                    // legal values and overflow cases are asserted in NumberDeclaredCapacityTest.
+                    // Stress values may exceed decimal capacity. Independently specified
+                    // legal values and overflow are checked by NumberDeclaredCapacityTest.
                     Object result = null;
                     boolean converted = false;
                     try {
                         result = TapNumberFilterCompatibilityTest.throughFilters(enforced, input, target);
                         converted = true;
                     } catch (ArithmeticException outsideCapacity) {
-                        // Do not derive expected rejection from the same target metadata as the codec.
+                        // Capacity is asserted independently of the generated metadata.
                     }
                     if (converted) assertFalse(result instanceof Double || result instanceof Float,
                             spec.getString("path") + ":" + spec.getString("expression") + " input=" + text);
@@ -132,11 +118,7 @@ class NumberSpecMatrixTest {
     }
 
     @Test void realDecimalSpecsRetainAllSignificantDigits() throws Exception {
-        List<JSONObject> specs;
-        try (InputStream input = getClass().getResourceAsStream("/compat/number-specs.json")) {
-            specs = JSON.parseArray(new String(com.google.common.io.ByteStreams.toByteArray(input),
-                    java.nio.charset.StandardCharsets.UTF_8), JSONObject.class);
-        }
+        List<JSONObject> specs = NumberSpecFixture.load();
         int checked = 0;
         for (JSONObject spec : specs) {
             String path = spec.getString("path");

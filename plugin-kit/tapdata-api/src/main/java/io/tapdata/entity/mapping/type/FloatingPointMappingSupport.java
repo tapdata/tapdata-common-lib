@@ -142,6 +142,7 @@ final class FloatingPointMappingSupport {
         type.binaryFloat(legacyType.getBinaryFloat());
         type.precisionDeclared(legacyType.getPrecisionDeclared());
         type.scaleDeclared(legacyType.getScaleDeclared());
+        type.scaleUpperLimit(legacyType.getScaleUpperLimit());
         type.boundsDeclared(legacyType.getBoundsDeclared());
         type.precision(legacyType.getPrecision());
         type.scale(legacyType.getScale());

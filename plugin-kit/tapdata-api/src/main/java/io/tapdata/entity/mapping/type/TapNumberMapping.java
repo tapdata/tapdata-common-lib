@@ -360,6 +360,15 @@ public class TapNumberMapping extends TapMapping {
             precision = actualPrecision;
         }
 
+        // Only selected storage capacity is enforced; preferred widths and DDL-derived
+        // precision/scale bounds remain matching hints.
+        boolean selectedLiteralPrecision = length == null && literalPrecision
+                && preferPrecision == null && defaultPrecision == null;
+        boolean integralStorage = length != null && !Boolean.FALSE.equals(fixed);
+        boolean boundsDeclared = hasBitVariable
+                ? lengthStr != null && !Boolean.FALSE.equals(fixed)
+                : !hasPrecisionScaleVariable && (explicitBounds || integralStorage || selectedLiteralPrecision);
+
         return tapNumber()
                 .binaryFloat(binaryFloat)
                 // Range/prefer values describe matching, not the capacity of an unqualified DDL type.
@@ -367,13 +376,7 @@ public class TapNumberMapping extends TapMapping {
                 .scaleDeclared(scaleStr != null)
                 .scaleUpperLimit(scaleStr == null && literalScale
                         && preferScale == null && defaultScale == null ? scale : null)
-                .boundsDeclared(hasBitVariable ? lengthStr != null && !Boolean.FALSE.equals(fixed)
-                        : !hasPrecisionScaleVariable && (explicitBounds
-                            || length != null && !Boolean.FALSE.equals(fixed)
-                            // Without explicit bounds/width, a selected literal precision
-                            // supplies the decimal capacity through the derived value range.
-                            || length == null && literalPrecision
-                                && preferPrecision == null && defaultPrecision == null))
+                .boundsDeclared(boundsDeclared)
                 .fixed(fixed)
                 .precision(precision)
                 .scale(scale)

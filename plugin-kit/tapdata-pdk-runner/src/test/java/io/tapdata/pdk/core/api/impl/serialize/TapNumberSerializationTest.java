@@ -103,7 +103,8 @@ class TapNumberSerializationTest {
                 new io.tapdata.entity.schema.type.TapFloat(), new io.tapdata.entity.schema.type.TapDouble(),
                 new io.tapdata.entity.schema.type.TapCoefficientFloat()}) {
             for (Boolean flag : new Boolean[]{null, false, true}) {
-                schema.precisionDeclared(flag).scaleDeclared(flag).boundsDeclared(flag);
+                schema.precisionDeclared(flag).scaleDeclared(flag).boundsDeclared(flag)
+                        .scaleUpperLimit(flag == null ? null : 2);
                 TapNumber clone = (TapNumber) schema.cloneTapType();
                 TapNumberValue input = TapNumberValue.ofNumber(new BigDecimal("12345678901234567890.123456789"));
                 input.setTapType(clone);
@@ -114,6 +115,7 @@ class TapNumberSerializationTest {
                     assertEquals(flag, restored.getPrecisionDeclared());
                     assertEquals(flag, restored.getScaleDeclared());
                     assertEquals(flag, restored.getBoundsDeclared());
+                    assertEquals(schema.getScaleUpperLimit(), restored.getScaleUpperLimit());
                 }
             }
         }

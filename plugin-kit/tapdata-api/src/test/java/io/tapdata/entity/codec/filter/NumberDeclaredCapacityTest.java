@@ -8,9 +8,7 @@ import io.tapdata.entity.schema.TapField;
 import io.tapdata.entity.schema.type.*;
 import io.tapdata.entity.utils.DataMap;
 import org.junit.jupiter.api.Test;
-import java.io.InputStream;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -192,12 +190,7 @@ class NumberDeclaredCapacityTest {
     }
 
     private TapNumber runtimeType(String path, String expression, String ddl) throws Exception {
-        List<JSONObject> specs;
-        try (InputStream input = getClass().getResourceAsStream("/compat/number-specs.json")) {
-            specs = JSON.parseArray(new String(com.google.common.io.ByteStreams.toByteArray(input), StandardCharsets.UTF_8), JSONObject.class);
-        }
-        JSONObject spec = specs.stream().filter(s -> s.getString("path").contains("/" + path)
-                && expression.equals(s.getString("expression"))).findFirst().orElseThrow(AssertionError::new);
+        JSONObject spec = NumberSpecFixture.find(path, expression);
         DataMap entry = DataMap.create();
         entry.putAll(spec.getJSONObject("entry"));
         Map<String, DataMap> entries = new LinkedHashMap<>();

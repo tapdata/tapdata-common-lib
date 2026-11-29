@@ -198,6 +198,7 @@ public class TapFloat extends TapNumber {
                 .supportsInfinity(supportsInfinity)
                 .precisionDeclared(getPrecisionDeclared())
                 .scaleDeclared(getScaleDeclared())
+                .scaleUpperLimit(getScaleUpperLimit())
                 .boundsDeclared(getBoundsDeclared());
     }
 
