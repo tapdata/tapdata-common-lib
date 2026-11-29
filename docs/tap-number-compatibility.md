@@ -37,12 +37,25 @@ and no floating marker (`123.9` to INT is `123`, `-123.9` is `-123`).
 Scale-zero decimal targets without a bit width, including real DSL mappings
 with precision-derived min/max, use HALF_UP
 (`2.9` to DECIMAL(18,0) is `3`, `-2.9` is `-3`) and return BigDecimal.
-For decimal/integer targets, unsigned, min/max bounds and precision checks apply
-after conversion, so rounding carry that exceeds the target capacity is rejected. Unsigned validation uses the
+Oracle NUMBER(p,0) follows this decimal rule: it returns BigDecimal, including
+values that fit Long. It is not an integer-width declaration.
+For mapped decimal/integer targets, unsigned and declared bounds/precision checks
+apply after conversion, so rounding carry that exceeds a declared capacity is rejected.
+`precisionDeclared`, `scaleDeclared` and `boundsDeclared` distinguish hard constraints
+from matching hints. Mapping precision/scale ranges, prefer values and defaults
+remain available for type matching, but do not by themselves impose record-level
+rounding or capacity checks. Only parsed DDL precision/scale parameters impose
+those constraints. Explicit value ranges and integral storage widths retain bounds
+checks. This avoids applying a preferred (20,8) to an unqualified Oracle NUMBER,
+or Mongo DECIMAL128's default (30,10) to its 34-digit coefficient.
+This is not a complete model of every database's intrinsic numeric capacity; sink
+validation still applies. Manually constructed and old serialized TapNumber objects
+have null provenance flags and retain the previous explicit-constraint contract;
+false marks matching-only metadata. Unsigned validation uses the
 converted value, so `-0.4` rounded to zero is accepted. Trailing zeros require no rounding.
 These rules also apply to decimal strings parsed by the input codec. Explicit
-binary floating targets (`binaryFloat=true`, or the dedicated TapFloat/TapDouble
-classes) permit IEEE
+binary floating targets (`binaryFloat=true`, or the dedicated TapFloat/TapDouble/
+TapCoefficientFloat classes) permit IEEE
 rounding but reject finite overflow. TapFloat always returns Float and TapDouble always returns Double, including
 legacy specs whose bit denotes bytes. For plain TapNumber, bit 32 returns Float;
 other widths and absent bit return Double. Floating conversion ignores decimal scale, precision and all
@@ -53,7 +66,8 @@ value, including negative values that would underflow to zero. Existing non-fini
 Float payload passthrough is unchanged. These rules apply only to non-Double payloads;
 legacy Double conversion remains unchanged. `fixed=false` alone never selects
 binary conversion: BigQuery NUMERIC/BIGNUMERIC, DB2/Snowflake DECFLOAT and
-Oracle/OceanBase-Oracle FLOAT keep decimal precision, scale and bounds validation.
+Oracle/OceanBase-Oracle FLOAT keep decimal semantics, with validation limited to
+declared constraints.
 An absent declaration on a plain TapNumber conservatively retains the decimal
 path; it does not guess from the connector name, precision or bit width.
 Scale-zero decimal BigDecimal results
@@ -61,7 +75,7 @@ above likewise describe exact payloads, not a change to legacy Double result typ
 A bit width with absent `fixed` identifies an integer, not a float;
 when its scale is absent it uses integer truncation too. Other null-scale targets
 do not imply integer conversion for exact values.
-Precision-only targets validate precision even when scale and fixed are absent.
+Precision-only targets validate declared precision even when scale and fixed are absent.
 Explicit scale=0 integer targets with bit width but without either bound return
 Long when it fits, otherwise BigInteger; no implicit 64-bit capacity is imposed. Bounded integer targets
 continue to choose their representation from the declared range.
@@ -107,10 +121,22 @@ rollout; a framework-wide TapValue serialization design is separate work.
 
 Upgrade API and runner together, and deploy the companion community/enterprise
 spec declarations before enabling exact producers for binary floating targets.
-Old specs containing only fixed=false do not provide a binary declaration and
-may still apply decimal rounding/bounds; mixed versions are not an accepted
-exact-number rollout. Dedicated TapFloat/TapDouble specs remain supported.
-The new nullable Boolean is preserved by schema cloning and JSON; native
+Old specs containing only fixed=false do not provide a binary declaration. With a
+new API/runner, an old connector mapping float/double to plain TapNumber follows
+the decimal path: exact values can be delivered to a sink as BigDecimal instead
+of Float/Double. Previously serialized/cached schemas lack constraint provenance
+and can still round by old hints or throw `Number exceeds target precision` or
+`Number outside target bounds` for legal floating values. Existing Double payloads
+keep their historical path. Install the companion connector specs and refresh
+cached/discovered schemas before enabling exact producers; upgrading the PDK
+alone is insufficient. This also applies to private/custom connectors. New specs
+on an old PDK ignore the declaration and do not enable exact-number transport.
+No fixed/bounds heuristic is used as fallback, because that would reintroduce
+silent decimal-to-Double loss. Dedicated TapFloat/TapDouble and resolved
+TapCoefficientFloat mappings remain supported without the flag. An unresolved
+TapCoefficientFloat follows its bit width (32 means Float, otherwise Double);
+normal coefficient mappings resolve it to TapFloat/TapDouble first.
+The nullable declaration/provenance Booleans survive schema clone, JSON and V2; native
 TapNumber streams retain UID 4662236301878730205 (old readers ignore the field,
 new readers default it to null).
 
@@ -140,7 +166,12 @@ The existing CommonUtils date-string test assumes Asia/Shanghai.
 
 The spec matrix snapshots every numeric entry from both connector repositories,
 including query-only and template entries, and exercises ten value magnitudes in
-both filters with exact and legacy payloads. Legacy results are compared with a
+both filters with exact and legacy payloads. This inventory checks binary conversion,
+absence of decimal-to-binary narrowing, and legacy compatibility; it does not
+infer correct decimal capacity from the generated target itself. Independent
+runtime DDL/spec tests assert legal values for Oracle NUMBER/NUMBER(*,8), JSON,
+Kafka, CSV, ActiveMQ, Snowflake DECFLOAT, Mongo DECIMAL128 and HANA DECIMAL,
+plus declared NUMBER(p,s) rounding/overflow and NUMBER(p,0) BigDecimal semantics. Legacy results are compared with a
 frozen origin/main codec. Regenerate the snapshot with:
 
 ```sh

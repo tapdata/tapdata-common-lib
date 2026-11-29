@@ -140,6 +140,9 @@ final class FloatingPointMappingSupport {
             type.bit(legacyType.getBit());
         }
         type.binaryFloat(legacyType.getBinaryFloat());
+        type.precisionDeclared(legacyType.getPrecisionDeclared());
+        type.scaleDeclared(legacyType.getScaleDeclared());
+        type.boundsDeclared(legacyType.getBoundsDeclared());
         type.precision(legacyType.getPrecision());
         type.scale(legacyType.getScale());
         type.minValue(legacyType.getMinValue());

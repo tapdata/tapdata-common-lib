@@ -97,6 +97,32 @@ class TapNumberSerializationTest {
         assertNull(old.getBinaryFloat());
     }
 
+    @Test void capacityProvenanceSurvivesCloneJsonAndV2() {
+        JsonParser parser = new JsonParserImpl();
+        for (TapNumber schema : new TapNumber[]{new TapNumber(),
+                new io.tapdata.entity.schema.type.TapFloat(), new io.tapdata.entity.schema.type.TapDouble(),
+                new io.tapdata.entity.schema.type.TapCoefficientFloat()}) {
+            for (Boolean flag : new Boolean[]{null, false, true}) {
+                schema.precisionDeclared(flag).scaleDeclared(flag).boundsDeclared(flag);
+                TapNumber clone = (TapNumber) schema.cloneTapType();
+                TapNumberValue input = TapNumberValue.ofNumber(new BigDecimal("12345678901234567890.123456789"));
+                input.setTapType(clone);
+                ObjectSerializableImplV2 serializer = new ObjectSerializableImplV2();
+                for (TapNumber restored : new TapNumber[]{clone,
+                        parser.fromJson(parser.toJson(input), TapNumberValue.class).getTapType(),
+                        ((TapNumberValue) serializer.toObject(serializer.fromObject(input))).getTapType()}) {
+                    assertEquals(flag, restored.getPrecisionDeclared());
+                    assertEquals(flag, restored.getScaleDeclared());
+                    assertEquals(flag, restored.getBoundsDeclared());
+                }
+            }
+        }
+        TapNumber old = parser.fromJson("{\"precision\":20,\"scale\":8}", TapNumber.class);
+        assertNull(old.getPrecisionDeclared());
+        assertNull(old.getScaleDeclared());
+        assertNull(old.getBoundsDeclared());
+    }
+
     static Stream<Number> numbers() {
         return Stream.of(new BigDecimal("123456789012345678901234567890.123400"),
                 new BigDecimal("1E+6144"), new BigDecimal("1E-6176"),

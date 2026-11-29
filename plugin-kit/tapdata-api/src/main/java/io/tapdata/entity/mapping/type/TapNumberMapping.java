@@ -42,6 +42,7 @@ public class TapNumberMapping extends TapMapping {
     public static final String KEY_BINARY_FLOAT = "binaryFloat";
     private Boolean binaryFloat;
 
+    private boolean explicitBounds;
     private Boolean fixed;
 
     private Integer bit;
@@ -183,6 +184,8 @@ public class TapNumberMapping extends TapMapping {
                 }
             }
         }
+
+        explicitBounds = minValue != null && maxValue != null;
 
         Object unsignedObj = getObject(info, KEY_UNSIGNED);
         if (unsignedObj instanceof String) {
@@ -355,6 +358,12 @@ public class TapNumberMapping extends TapMapping {
 
         return tapNumber()
                 .binaryFloat(binaryFloat)
+                // Range/prefer values describe matching, not the capacity of an unqualified DDL type.
+                .precisionDeclared(precisionStr != null)
+                .scaleDeclared(scaleStr != null)
+                .boundsDeclared(hasBitVariable ? lengthStr != null && !Boolean.FALSE.equals(fixed)
+                        : !hasPrecisionScaleVariable && (explicitBounds
+                            || length != null && !Boolean.FALSE.equals(fixed)))
                 .fixed(fixed)
                 .precision(precision)
                 .scale(scale)

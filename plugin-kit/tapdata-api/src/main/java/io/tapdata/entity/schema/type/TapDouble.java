@@ -190,7 +190,10 @@ public class TapDouble extends TapNumber {
                 .effectivePrecision(effectivePrecision)
                 .binaryPrecision(binaryPrecision)
                 .supportsNaN(supportsNaN)
-                .supportsInfinity(supportsInfinity);
+                .supportsInfinity(supportsInfinity)
+                .precisionDeclared(getPrecisionDeclared())
+                .scaleDeclared(getScaleDeclared())
+                .boundsDeclared(getBoundsDeclared());
     }
 
     @Override

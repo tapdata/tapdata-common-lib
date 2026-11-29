@@ -4,6 +4,9 @@ import io.tapdata.entity.annotations.Implementation;
 import io.tapdata.entity.codec.FromTapValueCodec;
 import io.tapdata.entity.codec.TapDefaultCodecs;
 import io.tapdata.entity.schema.type.TapNumber;
+import io.tapdata.entity.schema.type.TapFloat;
+import io.tapdata.entity.schema.type.TapDouble;
+import io.tapdata.entity.schema.type.TapCoefficientFloat;
 import io.tapdata.entity.schema.value.TapNumberValue;
 
 import java.math.BigDecimal;
@@ -25,10 +28,11 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
         // fixed=false also describes decimal floating types (NUMERIC/DECFLOAT/Oracle FLOAT).
         // Only an explicit declaration or dedicated schema class permits binary conversion.
         boolean floating = Boolean.TRUE.equals(type.getBinaryFloat())
-                || type instanceof io.tapdata.entity.schema.type.TapFloat
-                || type instanceof io.tapdata.entity.schema.type.TapDouble;
-        boolean float32 = type instanceof io.tapdata.entity.schema.type.TapFloat
-                || (!(type instanceof io.tapdata.entity.schema.type.TapDouble)
+                || type instanceof TapFloat
+                || type instanceof TapDouble
+                || type instanceof TapCoefficientFloat;
+        boolean float32 = type instanceof TapFloat
+                || (!(type instanceof TapDouble)
                     && Integer.valueOf(32).equals(type.getBit()));
         boolean nonFinite = (value instanceof Double || value instanceof Float)
                 && !Double.isFinite(value.doubleValue());
@@ -63,20 +67,22 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
             return result;
         }
         BigDecimal decimal = toDecimal(value);
-        Integer scale = type.getScale();
-        // Integral mappings may omit scale as well as fixed. A declared width with
-        // no explicit floating marker still identifies an integer target.
-        if (scale == null && type.getBit() != null && !Boolean.FALSE.equals(type.getFixed()))
+        Integer scale = Boolean.FALSE.equals(type.getScaleDeclared()) ? null : type.getScale();
+        // A preferred width is a matching hint too; it cannot force integer narrowing.
+        boolean integralWidth = type.getBit() != null && !Boolean.FALSE.equals(type.getFixed())
+                && !Boolean.FALSE.equals(type.getBoundsDeclared());
+        // Integral mappings may omit scale as well as fixed.
+        if (scale == null && integralWidth)
             scale = 0;
         // Decimal mappings also derive min/max from precision. Only a storage width
         // without a floating marker identifies an integer; bounds alone do not.
-        boolean integerTarget = scale != null && scale == 0
-                && type.getBit() != null && !Boolean.FALSE.equals(type.getFixed());
+        boolean integerTarget = scale != null && scale == 0 && integralWidth;
         // Validate the converted value: rounding can carry into an overflowing digit.
         if (scale != null) decimal = decimal.setScale(scale, integerTarget
                 ? java.math.RoundingMode.DOWN : java.math.RoundingMode.HALF_UP);
         checkBounds(decimal, type, value);
-        if (type.getPrecision() != null && decimal.precision() > type.getPrecision())
+        if (!Boolean.FALSE.equals(type.getPrecisionDeclared()) && type.getPrecision() != null
+                && decimal.precision() > type.getPrecision())
             throw new ArithmeticException("Number exceeds target precision: " + value);
         if (scale == null && !Boolean.TRUE.equals(type.getFixed()))
             return value;
@@ -108,8 +114,9 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
     private void checkBounds(BigDecimal decimal, TapNumber type, Number value) {
         if (Boolean.TRUE.equals(type.getUnsigned()) && decimal.signum() < 0)
             throw new ArithmeticException("Negative number for unsigned target: " + value);
-        if (type.getMinValue() != null && decimal.compareTo(type.getMinValue()) < 0
-                || type.getMaxValue() != null && decimal.compareTo(type.getMaxValue()) > 0)
+        if (!Boolean.FALSE.equals(type.getBoundsDeclared()) &&
+                (type.getMinValue() != null && decimal.compareTo(type.getMinValue()) < 0
+                || type.getMaxValue() != null && decimal.compareTo(type.getMaxValue()) > 0))
             throw new ArithmeticException("Number outside target bounds: " + value);
     }
 

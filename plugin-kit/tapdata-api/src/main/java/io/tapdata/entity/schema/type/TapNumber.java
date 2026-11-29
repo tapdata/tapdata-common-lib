@@ -40,6 +40,22 @@ public class TapNumber extends TapType {
     public Boolean getBinaryFloat() { return binaryFloat; }
     public void setBinaryFloat(Boolean binaryFloat) { this.binaryFloat = binaryFloat; }
 
+    // false: matching hint only. null retains the contract of manually built/old schemas.
+    private Boolean precisionDeclared;
+    public TapNumber precisionDeclared(Boolean value) { this.precisionDeclared = value; return this; }
+    public Boolean getPrecisionDeclared() { return precisionDeclared; }
+    public void setPrecisionDeclared(Boolean value) { this.precisionDeclared = value; }
+
+    private Boolean scaleDeclared;
+    public TapNumber scaleDeclared(Boolean value) { this.scaleDeclared = value; return this; }
+    public Boolean getScaleDeclared() { return scaleDeclared; }
+    public void setScaleDeclared(Boolean value) { this.scaleDeclared = value; }
+
+    private Boolean boundsDeclared;
+    public TapNumber boundsDeclared(Boolean value) { this.boundsDeclared = value; return this; }
+    public Boolean getBoundsDeclared() { return boundsDeclared; }
+    public void setBoundsDeclared(Boolean value) { this.boundsDeclared = value; }
+
     private Boolean fixed;
     public TapNumber fixed(Boolean fixed) {
         this.fixed = fixed;
@@ -161,6 +177,9 @@ public class TapNumber extends TapType {
         return tapNumber()
                 .fixed(fixed)
                 .binaryFloat(binaryFloat)
+                .precisionDeclared(precisionDeclared)
+                .scaleDeclared(scaleDeclared)
+                .boundsDeclared(boundsDeclared)
                 .bit(bit)
                 .precision(precision)
                 .scale(scale)
