@@ -15,6 +15,10 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
     public Object fromTapValue(TapNumberValue tapValue) {
         if(tapValue == null)
             return null;
+        Number payload = tapValue.numberValue();
+        if (payload != null && !(payload instanceof Double)) {
+            return fromExactNumber(payload, tapValue.getTapType());
+        }
         TapType tapType = tapValue.getTapType();
         TapNumber tapNumber = null;
         if(tapType instanceof TapNumber) {
@@ -56,6 +60,26 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
         }
 
         return tapValue.getValue();
+    }
+
+    // Exact inputs bypass the legacy Double view. Keep the existing integral target
+    // selection and truncation semantics; decimal scale/precision remain the sink's job.
+    private Object fromExactNumber(Number value, TapType type) {
+        if (type instanceof TapNumber) {
+            TapNumber number = (TapNumber) type;
+            if ((number.getScale() == null || number.getScale() == 0)
+                    && number.getMinValue() != null && number.getMaxValue() != null
+                    && number.getMaxValue().compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) <= 0
+                    && number.getMinValue().compareTo(BigDecimal.valueOf(Long.MIN_VALUE)) >= 0) {
+                long max = number.getMaxValue().longValue();
+                long min = number.getMinValue().longValue();
+                if (Byte.MAX_VALUE >= max && Byte.MIN_VALUE <= min) return value.byteValue();
+                if (Short.MAX_VALUE >= max && Short.MIN_VALUE <= min) return value.shortValue();
+                if (Integer.MAX_VALUE >= max && Integer.MIN_VALUE <= min) return value.intValue();
+                return value.longValue();
+            }
+        }
+        return value;
     }
 
 }
