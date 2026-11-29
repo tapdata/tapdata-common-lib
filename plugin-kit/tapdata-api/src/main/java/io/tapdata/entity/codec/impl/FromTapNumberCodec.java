@@ -72,7 +72,7 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
         boolean integralWidth = type.getBit() != null && !Boolean.FALSE.equals(type.getFixed())
                 && !Boolean.FALSE.equals(type.getBoundsDeclared());
         // Integral mappings may omit scale as well as fixed.
-        if (scale == null && integralWidth)
+        if (scale == null && integralWidth && (type.getScale() == null || type.getScale() == 0))
             scale = 0;
         // Decimal mappings also derive min/max from precision. Only a storage width
         // without a floating marker identifies an integer; bounds alone do not.

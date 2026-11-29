@@ -42,6 +42,8 @@ public class TapNumberMapping extends TapMapping {
     public static final String KEY_BINARY_FLOAT = "binaryFloat";
     private Boolean binaryFloat;
 
+    private boolean literalPrecision;
+    private boolean literalScale;
     private boolean explicitBounds;
     private Boolean fixed;
 
@@ -103,6 +105,7 @@ public class TapNumberMapping extends TapMapping {
         }
 
         Object precisionObj = getObject(info, KEY_PRECISION);
+        literalPrecision = precisionObj instanceof Number;
         if (precisionObj instanceof List) {
             List<?> list = (List<?>) precisionObj;
             if (list.size() == 2) {
@@ -127,6 +130,7 @@ public class TapNumberMapping extends TapMapping {
         }
 
         Object scaleObj = getObject(info, KEY_SCALE);
+        literalScale = scaleObj instanceof Number;
         if (scaleObj instanceof List) {
             List<?> list = (List<?>) scaleObj;
             if (list.size() == 2) {
@@ -359,8 +363,10 @@ public class TapNumberMapping extends TapMapping {
         return tapNumber()
                 .binaryFloat(binaryFloat)
                 // Range/prefer values describe matching, not the capacity of an unqualified DDL type.
-                .precisionDeclared(precisionStr != null)
-                .scaleDeclared(scaleStr != null)
+                .precisionDeclared(precisionStr != null
+                        || literalPrecision && preferPrecision == null && defaultPrecision == null)
+                .scaleDeclared(scaleStr != null
+                        || literalScale && preferScale == null && defaultScale == null)
                 .boundsDeclared(hasBitVariable ? lengthStr != null && !Boolean.FALSE.equals(fixed)
                         : !hasPrecisionScaleVariable && (explicitBounds
                             || length != null && !Boolean.FALSE.equals(fixed)))

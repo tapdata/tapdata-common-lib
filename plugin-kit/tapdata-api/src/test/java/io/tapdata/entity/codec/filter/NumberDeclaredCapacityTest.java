@@ -74,6 +74,68 @@ class NumberDeclaredCapacityTest {
                     enforced, new BigDecimal("123456.789"), target));
     }
 
+    @Test void literalMoneyScalePreservesCentsThroughRuntimeMappingAndBothFilters() throws Exception {
+        TapNumber money = runtimeType("huawei-cloud-gaussdb-connector/", "money", "money");
+        assertEquals(2, money.getScale());
+        for (boolean enforced : new boolean[]{false, true}) {
+            for (String text : new String[]{"12.34", "-12.99", "123.45", "0.01"}) {
+                BigDecimal expected = new BigDecimal(text);
+                assertEquals(expected, TapNumberFilterCompatibilityTest.throughFilters(enforced, expected, money));
+            }
+            assertEquals(new BigDecimal("12.35"), TapNumberFilterCompatibilityTest.throughFilters(
+                    enforced, new BigDecimal("12.345"), money));
+        }
+        assertEquals(Boolean.TRUE, money.getScaleDeclared());
+    }
+
+    @Test void literalPrecisionConstrainsCapacityWithoutApplyingPreferredScale() throws Exception {
+        TapNumber decimal = runtimeType("hana-connector/", "DECIMAL", "DECIMAL");
+        for (boolean enforced : new boolean[]{false, true}) {
+            BigDecimal legal = new BigDecimal("1234567890123456789012345678901234");
+            assertEquals(legal, TapNumberFilterCompatibilityTest.throughFilters(enforced, legal, decimal));
+            assertThrows(ArithmeticException.class, () -> TapNumberFilterCompatibilityTest.throughFilters(
+                    enforced, new BigDecimal("12345678901234567890123456789012345"), decimal));
+        }
+        assertEquals(Boolean.TRUE, decimal.getPrecisionDeclared());
+        assertEquals(Boolean.FALSE, decimal.getScaleDeclared());
+    }
+
+    @Test void ignoredPositiveScaleDoesNotTurnDecimalIntoInteger() {
+        TapNumber target = new TapNumber().bit(32).scale(2).scaleDeclared(false)
+                .precisionDeclared(false).boundsDeclared(true);
+        for (boolean enforced : new boolean[]{false, true}) {
+            BigDecimal exact = new BigDecimal("12.34");
+            assertEquals(exact, TapNumberFilterCompatibilityTest.throughFilters(enforced, exact, target));
+        }
+    }
+
+    @Test void literalRangePreferAndDefaultSourcesRemainDistinct() {
+        String[] entries = {
+            "{\"to\":\"TapNumber\",\"precision\":20,\"scale\":2}",
+            "{\"to\":\"TapNumber\",\"precision\":[1,20],\"scale\":[0,8]}",
+            "{\"to\":\"TapNumber\",\"precision\":20,\"scale\":2,\"preferPrecision\":10,\"preferScale\":4}",
+            "{\"to\":\"TapNumber\",\"precision\":20,\"scale\":2,\"defaultPrecision\":10,\"defaultScale\":4}"
+        };
+        for (int i = 0; i < entries.length; i++) {
+            io.tapdata.entity.mapping.type.TapNumberMapping mapping = new io.tapdata.entity.mapping.type.TapNumberMapping();
+            mapping.from(JSON.parseObject(entries[i]));
+            TapNumber target = (TapNumber) mapping.toTapType("DECIMAL", Collections.emptyMap());
+            assertEquals(i == 0, target.getPrecisionDeclared());
+            assertEquals(i == 0, target.getScaleDeclared());
+            Map<String, String> params = new HashMap<>();
+            params.put("precision", "22");
+            params.put("scale", "8");
+            TapNumber explicit = (TapNumber) mapping.toTapType("DECIMAL(22,8)", params);
+            assertEquals(Boolean.TRUE, explicit.getPrecisionDeclared());
+            assertEquals(Boolean.TRUE, explicit.getScaleDeclared());
+            for (boolean enforced : new boolean[]{false, true}) {
+                assertEquals(new BigDecimal("12345678901234.00000000"),
+                        TapNumberFilterCompatibilityTest.throughFilters(enforced,
+                                new BigDecimal("12345678901234"), explicit));
+            }
+        }
+    }
+
     private TapNumber runtimeType(String path, String expression, String ddl) throws Exception {
         List<JSONObject> specs;
         try (InputStream input = getClass().getResourceAsStream("/compat/number-specs.json")) {

@@ -44,9 +44,12 @@ apply after conversion, so rounding carry that exceeds a declared capacity is re
 `precisionDeclared`, `scaleDeclared` and `boundsDeclared` distinguish hard constraints
 from matching hints. Mapping precision/scale ranges, prefer values and defaults
 remain available for type matching, but do not by themselves impose record-level
-rounding or capacity checks. Only parsed DDL precision/scale parameters impose
-those constraints. Explicit value ranges and integral storage widths retain bounds
-checks. This avoids applying a preferred (20,8) to an unqualified Oracle NUMBER,
+rounding or capacity checks. Parsed DDL precision/scale parameters and numeric
+literal precision/scale selected from a spec impose those constraints. A literal
+is selected only when no DDL parameter, prefer value or default overrides it.
+In particular, money scale=2 preserves cents even when the mapping also has bit.
+Ignoring a matching-only positive scale must never imply an integer target.
+Explicit value ranges and integral storage widths retain bounds checks. This avoids applying a preferred (20,8) to an unqualified Oracle NUMBER,
 or Mongo DECIMAL128's default (30,10) to its 34-digit coefficient.
 This is not a complete model of every database's intrinsic numeric capacity; sink
 validation still applies. Manually constructed and old serialized TapNumber objects
