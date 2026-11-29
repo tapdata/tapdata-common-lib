@@ -87,17 +87,36 @@ class NumberDeclaredCapacityTest {
         assertEquals(2, money.getScaleUpperLimit());
     }
 
-    @Test void literalPrecisionConstrainsCapacityWithoutApplyingPreferredScale() throws Exception {
-        TapNumber decimal = runtimeType("hana-connector/", "DECIMAL", "DECIMAL");
-        for (boolean enforced : new boolean[]{false, true}) {
-            BigDecimal legal = new BigDecimal("1234567890123456789012345678901234");
-            assertEquals(legal, TapNumberFilterCompatibilityTest.throughFilters(enforced, legal, decimal));
-            assertThrows(ArithmeticException.class, () -> TapNumberFilterCompatibilityTest.throughFilters(
-                    enforced, new BigDecimal("12345678901234567890123456789012345"), decimal));
+    @Test void decimalFloatCapacityUsesExponentRangeThroughBothFilters() throws Exception {
+        // SAP HANA SQL numeric types and IBM Db2 numeric limits: precision counts
+        // significant digits here, not the number of digits before the decimal point.
+        String[][] cases = {
+            {"hana-connector/", "SMALLDECIMAL", "9.999999999999999E+384", "1E+385"},
+            {"hana-connector/", "DECIMAL", "9.999999999999999999999999999999999E+6144", "1E+6145"},
+            {"db2-connector/", "DECFLOAT", "9.999999999999999999999999999999999E+6144", "1E+6145"}
+        };
+        for (String[] c : cases) {
+            TapNumber target = runtimeType(c[0], c[1], c[1]);
+            assertEquals(Boolean.FALSE, target.getPrecisionDeclared());
+            assertEquals(Boolean.TRUE, target.getBoundsDeclared());
+            for (boolean enforced : new boolean[]{false, true}) {
+                for (String text : new String[]{"1.5", "1E-300", "1.234567890123456E+300", c[2], "-" + c[2]}) {
+                    BigDecimal input = new BigDecimal(text);
+                    Object result = TapNumberFilterCompatibilityTest.throughFilters(enforced, input, target);
+                    assertInstanceOf(BigDecimal.class, result);
+                    assertEquals(input, result, Arrays.toString(c));
+                }
+                for (String text : new String[]{c[3], "-" + c[3]})
+                    assertThrows(ArithmeticException.class, () -> TapNumberFilterCompatibilityTest
+                            .throughFilters(enforced, new BigDecimal(text), target));
+                Object legacy = TapNumberFilterCompatibilityTest.throughFilters(enforced, 1.5d, target);
+                assertEquals(1.5d, ((Number) legacy).doubleValue());
+            }
         }
-        assertEquals(Boolean.FALSE, decimal.getPrecisionDeclared());
-        assertEquals(Boolean.TRUE, decimal.getBoundsDeclared());
-        assertEquals(Boolean.FALSE, decimal.getScaleDeclared());
+        TapNumber fixed = runtimeType("hana-connector/", "DECIMAL($precision,$scale)", "DECIMAL(34,0)");
+        for (boolean enforced : new boolean[]{false, true})
+            assertThrows(ArithmeticException.class, () -> TapNumberFilterCompatibilityTest
+                    .throughFilters(enforced, new BigDecimal("1E+34"), fixed));
     }
 
     @Test void ignoredPositiveScaleDoesNotTurnDecimalIntoInteger() {

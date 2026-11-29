@@ -53,7 +53,15 @@ scale=2 preserves cents, while Mongo DECIMAL128 scale=1000 does not pad small va
 Literal spec precision remains a matching hint, since some integer specs express
 byte widths or approximate precision there. Explicit value ranges and integer
 storage widths determine capacity first. If neither is present, a selected literal
-precision supplies the derived decimal bounds (e.g. HANA DECIMAL's 34 digits).
+precision supplies derived fixed-decimal bounds. Decimal floating-point specs must
+supply explicit exponent-aware ranges instead: HANA SMALLDECIMAL uses
+±9.999999999999999E+384, while unqualified HANA DECIMAL and DB2 DECFLOAT
+use ±9.999999999999999999999999999999999E+6144. HANA DECIMAL(p,s)
+continues to enforce its declared precision/scale. These amplitude checks do not
+validate coefficient precision, subnormal limits or database-specific rounding;
+the database remains responsible for those rules.
+See [SAP numeric types](https://help.sap.com/docs/SAP_HANA_PLATFORM/4fe29514fd584807ac9f2a04f6754767/4ee2f261e9c44003807d08ccc2e249ac.html)
+and [IBM numeric limits](https://www.ibm.com/docs/en/db2-for-zos/13.0.0?topic=sql-limits-in-db2-zos).
 Ignoring a matching-only positive scale must never imply an integer target.
 Explicit value ranges and integral storage widths retain bounds checks. This avoids applying a preferred (20,8) to an unqualified Oracle NUMBER,
 or Mongo DECIMAL128's default (30,10) to its 34-digit coefficient.
