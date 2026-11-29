@@ -96,8 +96,11 @@ An absent declaration on a plain TapNumber conservatively retains the decimal
 path; it does not guess from the connector name, precision or bit width.
 Scale-zero decimal BigDecimal results
 above likewise describe exact payloads, not a change to legacy Double result types.
-A bit width with absent `fixed` identifies an integer, not a float;
-when its scale is absent it uses integer truncation too. Other null-scale targets
+A bit width with absent `fixed` and no decimal scale range/default identifies an integer;
+when its scale is absent it uses integer truncation too. Decimal specs such as
+Doris/SelectDB decimal can carry a bit width for storage without declaring an
+integer: their unqualified scale/precision defaults remain matching hints, while
+explicit decimal(p,0) uses decimal HALF_UP rounding. Other null-scale targets
 do not imply integer conversion for exact values.
 Precision-only targets validate declared precision even when scale and fixed are absent.
 Explicit scale=0 integer targets with bit width but without either bound return
@@ -122,7 +125,13 @@ Fastjson's global numeric adapters. Read paths consult live host/global deserial
 registrations, including registrations added or replaced after parser construction
 and class-aware reads. Write paths delegate non-numeric types to the live global
 SerializeConfig, retaining custom writers, filters and property naming strategies;
-the exact TapNumberValue adapter remains local. Fastjson
+the exact TapNumberValue adapter remains local. Its metadata field names follow the
+host property naming strategy; readers accept both historical camelCase and the
+standard Fastjson naming strategies. Nested originValue objects use the host's
+normal typed deserialization; only numeric schema/envelope metadata bypasses
+special-key handling. Type-name lookup mirrors host adapters on first resolution,
+while subsequent reads retain Fastjson safety checks and live adapter replacement.
+Fastjson
 retains its existing bean/field adapter caching behavior after first use. Finite legacy Double payloads retain a numeric
 `value`; exact representations use a `numberType` and textual number in a `value`
 object. Non-finite floats and signed zero also use this explicit form. Numeric
@@ -137,6 +146,8 @@ the new numberValue property. Reassigning the Double view after numberValue does
 not erase the exact payload, independent of the JSON property order. Their JSON
 shape is not the runner transport format and does not promise the original Number
 subtype or special float representation.
+The runner also accepts bean JSON's non-null numberValue in preference to the
+legacy Double view; a null/absent numberValue retains the legacy value fallback.
 Use the runner's JsonParser for exact-number transport. JsonParser retains its existing convention of disabling
 circular-reference detection; it is not an object-identity/cyclic-graph transport.
 

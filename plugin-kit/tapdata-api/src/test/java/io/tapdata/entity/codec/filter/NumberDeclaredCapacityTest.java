@@ -262,6 +262,22 @@ class NumberDeclaredCapacityTest {
         }
     }
 
+    @Test void decimalStorageBitsDoNotImplyIntegerTruncation() throws Exception {
+        for (String connector : new String[]{"doris-connector/", "selectdb-connector/"}) {
+            TapNumber unqualified = runtimeType(connector, "decimal[($precision,$scale)]", "decimal");
+            assertEquals(Boolean.FALSE, unqualified.getBoundsDeclared());
+            TapNumber declared = runtimeType(connector, "decimal[($precision,$scale)]", "decimal(10,0)");
+            for (boolean enforced : new boolean[]{false, true}) {
+                for (String text : new String[]{"2.9", "-2.9"}) {
+                    BigDecimal exact = new BigDecimal(text);
+                    assertEquals(exact, TapNumberFilterCompatibilityTest.throughFilters(enforced, exact, unqualified));
+                    assertEquals(exact.setScale(0, java.math.RoundingMode.HALF_UP),
+                            TapNumberFilterCompatibilityTest.throughFilters(enforced, exact, declared));
+                }
+            }
+        }
+    }
+
     private TapNumber runtimeType(String path, String expression, String ddl) throws Exception {
         JSONObject spec = NumberSpecFixture.find(path, expression);
         DataMap entry = DataMap.create();

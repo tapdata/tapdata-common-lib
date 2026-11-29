@@ -321,4 +321,89 @@ class TapNumberSerializationTest {
         assertEquals(42d, ((TapNumberValue) serializer.toObject(serializer.fromObject(normalized))).getNumberValue());
     }
 
+    @Test void beanJsonReadsExactPayloadThroughEveryRunnerEntryPoint() {
+        JsonParser parser = new JsonParserImpl();
+        BigDecimal exact = new BigDecimal("9007199254740993.00100");
+        TapNumberValue input = value(exact);
+        for (String json : new String[]{com.alibaba.fastjson.JSON.toJSONString(input),
+                com.alibaba.fastjson.JSON.toJSONString(input, com.alibaba.fastjson.serializer.SerializerFeature.WriteClassName),
+                "{\"value\":9.007199254740994E15,\"numberValue\":9007199254740993.00100}"}) {
+            assertEquals(exact, parser.fromJson(json, TapNumberValue.class).getNumberValue());
+            assertEquals(exact, parser.fromJsonBytes(json.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    TapNumberValue.class).getNumberValue());
+        }
+        String typed = com.alibaba.fastjson.JSON.toJSONString(input,
+                com.alibaba.fastjson.serializer.SerializerFeature.WriteClassName);
+        assertEquals(exact, ((TapNumberValue) parser.fromJsonWithClass(typed)).getNumberValue());
+        BigInteger integer = new BigInteger("18446744073709551615");
+        assertEquals(integer, parser.fromJson(com.alibaba.fastjson.JSON.toJSONString(value(integer)),
+                TapNumberValue.class).getNumberValue());
+        assertEquals(1.5d, parser.fromJson("{\"numberValue\":null,\"value\":1.5}",
+                TapNumberValue.class).getNumberValue());
+    }
+
+    @Test void typedOriginValuesRetainTheirTypesAndNestedPayloads() {
+        JsonParser parser = new JsonParserImpl();
+        java.sql.Timestamp timestamp = java.sql.Timestamp.valueOf("2026-01-01 12:34:56.123");
+        Map<String, Object> map = new HashMap<>();
+        map.put("timestamp", timestamp);
+        map.put("number", value(new BigDecimal("9007199254740993.00100")));
+        for (Object origin : new Object[]{timestamp, map, value(new BigDecimal("1.2300"))}) {
+            TapNumberValue input = value(BigDecimal.TEN);
+            input.setOriginValue(origin);
+            String json = parser.toJsonWithClass(input);
+            for (TapNumberValue restored : new TapNumberValue[]{parser.fromJson(json, TapNumberValue.class),
+                    (TapNumberValue) parser.fromJsonWithClass(json)}) {
+                Object actual = restored.getOriginValue();
+                assertEquals(origin.getClass(), actual.getClass());
+                if (origin instanceof TapNumberValue)
+                    assertEquals(((TapNumberValue) origin).getNumberValue(), ((TapNumberValue) actual).getNumberValue());
+                else if (origin instanceof Map) {
+                    Map<?, ?> result = (Map<?, ?>) actual;
+                    assertFalse(result.containsKey("@type"));
+                    assertEquals(timestamp, result.get("timestamp"));
+                    assertEquals(new BigDecimal("9007199254740993.00100"),
+                            ((TapNumberValue) result.get("number")).getNumberValue());
+                } else assertEquals(origin, actual);
+            }
+        }
+    }
+
+    @Test void numericMetadataHonorsHostNamingAndReadsBothSpellings() {
+        com.alibaba.fastjson.serializer.SerializeConfig global = com.alibaba.fastjson.serializer.SerializeConfig.globalInstance;
+        com.alibaba.fastjson.PropertyNamingStrategy previous = global.propertyNamingStrategy;
+        try {
+            JsonParser parser = new JsonParserImpl();
+            TapNumberValue input = value(new BigDecimal("9007199254740993.00100"));
+            for (com.alibaba.fastjson.PropertyNamingStrategy naming : com.alibaba.fastjson.PropertyNamingStrategy.values()) {
+                global.propertyNamingStrategy = naming;
+                for (String json : new String[]{parser.toJson(input), parser.toJsonWithClass(input),
+                        new String(parser.toJsonBytes(input), java.nio.charset.StandardCharsets.UTF_8)}) {
+                    assertTrue(json.contains(naming.translate("originType")));
+                    assertTrue(json.contains(naming.translate("numberType")));
+                    check(input.getNumberValue(), parser.fromJson(json, TapNumberValue.class));
+                }
+            }
+            // Historical camelCase metadata remains readable under a changed host strategy.
+            check(input.getNumberValue(), parser.fromJson("{\"originType\":\"decimal128\",\"originValue\":\"original\","
+                    + "\"tapType\":{\"precision\":34},\"numberType\":\"BigDecimal\","
+                    + "\"value\":{\"number\":\"9007199254740993.00100\"}}", TapNumberValue.class));
+        } finally {
+            global.propertyNamingStrategy = previous;
+        }
+    }
+
+    @Test void warmTypeNameLookupStillHonorsSafeMode() {
+        JsonParser parser = new JsonParserImpl();
+        String json = parser.toJsonWithClass(value(BigDecimal.TEN));
+        assertInstanceOf(TapNumberValue.class, parser.fromJsonWithClass(json));
+        int previous = com.alibaba.fastjson.JSON.DEFAULT_PARSER_FEATURE;
+        try {
+            com.alibaba.fastjson.JSON.DEFAULT_PARSER_FEATURE |= com.alibaba.fastjson.parser.Feature.SafeMode.mask;
+            assertThrows(com.alibaba.fastjson.JSONException.class, () -> parser.fromJsonWithClass(json));
+        } finally {
+            com.alibaba.fastjson.JSON.DEFAULT_PARSER_FEATURE = previous;
+        }
+    }
+
 }

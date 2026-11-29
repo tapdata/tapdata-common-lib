@@ -364,7 +364,11 @@ public class TapNumberMapping extends TapMapping {
         // precision/scale bounds remain matching hints.
         boolean selectedLiteralPrecision = length == null && literalPrecision
                 && preferPrecision == null && defaultPrecision == null;
-        boolean integralStorage = length != null && !Boolean.FALSE.equals(fixed);
+        // Decimal specs can also carry a storage bit width (e.g. decimal128).
+        // A scale range/default is decimal metadata, not an integer-width declaration.
+        boolean integralStorage = length != null && !Boolean.FALSE.equals(fixed)
+                && (maxScale == null || literalScale && maxScale == 0)
+                && defaultScale == null && preferScale == null;
         boolean boundsDeclared = hasBitVariable
                 ? lengthStr != null && !Boolean.FALSE.equals(fixed)
                 : !hasPrecisionScaleVariable && (explicitBounds || integralStorage || selectedLiteralPrecision);

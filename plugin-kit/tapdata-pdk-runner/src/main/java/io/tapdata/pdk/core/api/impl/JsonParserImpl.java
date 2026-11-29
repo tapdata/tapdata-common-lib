@@ -5,6 +5,7 @@ import com.alibaba.fastjson.parser.Feature;
 import com.alibaba.fastjson.parser.ParserConfig;
 import com.alibaba.fastjson.parser.deserializer.ObjectDeserializer;
 import com.alibaba.fastjson.serializer.SerializerFeature;
+import com.alibaba.fastjson.serializer.ObjectSerializer;
 import com.alibaba.fastjson.serializer.SerializeConfig;
 import io.tapdata.entity.schema.value.TapNumberValue;
 import io.tapdata.entity.annotations.Implementation;
@@ -19,18 +20,20 @@ import java.lang.reflect.Type;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Implementation(JsonParser.class)
 public class JsonParserImpl implements JsonParser {
     // Numeric adapters stay local; other adapters come from live host registrations.
     private final SerializeConfig numberSerializeConfig = new SerializeConfig() {
         @Override
-        public com.alibaba.fastjson.serializer.ObjectSerializer getObjectWriter(Class<?> clazz) {
+        public ObjectSerializer getObjectWriter(Class<?> clazz) {
             return getObjectWriter(clazz, true);
         }
 
         @Override
-        public com.alibaba.fastjson.serializer.ObjectSerializer getObjectWriter(Class<?> clazz, boolean create) {
+        public ObjectSerializer getObjectWriter(Class<?> clazz, boolean create) {
             // Delegate bean creation as well as adapter lookup so the host's naming
             // strategy, filters and live writer replacements retain their old behavior.
             return clazz == TapNumberValue.class ? get(clazz)
@@ -43,13 +46,25 @@ public class JsonParserImpl implements JsonParser {
     private static ParserConfig newNumberParserConfig() {
         // Consult live host registrations before local bean caches.
         ParserConfig config = new ParserConfig() {
+            private final Set<String> resolvedNames = ConcurrentHashMap.newKeySet();
+
             @Override
             public Class<?> checkAutoType(String typeName, Class<?> expectClass, int features) {
-                // Mirror the requested host adapter while retaining normal auto-type checks.
-                ParserConfig global = ParserConfig.getGlobalInstance();
-                Class<?> registered = global.getDeserializers().findClass(typeName);
-                if (registered != null && registered != TapNumberValue.class)
-                    putDeserializer(registered, global.getDeserializers().get(registered));
+                // Mirror a host registration only on first resolution, never on the hot
+                // path. Keep Fastjson's safety/expected-class checks on every read.
+                if (typeName != null && !resolvedNames.contains(typeName)) {
+                    synchronized (this) {
+                        if (!resolvedNames.contains(typeName)) {
+                            ParserConfig global = ParserConfig.getGlobalInstance();
+                            Class<?> registered = global.getDeserializers().findClass(typeName);
+                            if (registered != null && registered != TapNumberValue.class)
+                                putDeserializer(registered, global.getDeserializers().get(registered));
+                            Class<?> resolved = super.checkAutoType(typeName, expectClass, features);
+                            if (resolved != null) resolvedNames.add(typeName);
+                            return resolved;
+                        }
+                    }
+                }
                 return super.checkAutoType(typeName, expectClass, features);
             }
 
