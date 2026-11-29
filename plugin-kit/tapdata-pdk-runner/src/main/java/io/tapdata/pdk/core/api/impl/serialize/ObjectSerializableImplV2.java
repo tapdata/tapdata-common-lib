@@ -270,11 +270,16 @@ public class ObjectSerializableImplV2 implements ObjectSerializable {
                 fromObjectPrivate(tapValue.getOriginType(), dos, fromObjectOptions);
             }
 
-            Object payload = tapValue instanceof TapNumberValue numberValue
-                    ? numberValue.numberValue() : tapValue.getValue();
+            // Keep the legacy Double slot readable during rolling upgrades/rollback.
+            Object payload = tapValue.getValue();
             if (fromObjectOptions.isWriteNullValue() || null != payload) {
                 fromObjectPrivate("value", dos, fromObjectOptions);
                 fromObjectPrivate(payload, dos, fromObjectOptions);
+            }
+
+            if (tapValue instanceof TapNumberValue numberValue && numberValue.getExactValue() != null) {
+                fromObjectPrivate("exactValue", dos, fromObjectOptions);
+                fromObjectPrivate(numberValue.getExactValue(), dos, fromObjectOptions);
             }
 
             if (fromObjectOptions.isWriteNullValue() || null != tapValue.getTapType()) {
@@ -386,11 +391,10 @@ public class ObjectSerializableImplV2 implements ObjectSerializable {
                             switch (keyStr) {
                                 case "originValue" -> tapValue.setOriginValue(value);
                                 case "originType" -> tapValue.setOriginType((String) value);
-                                case "value" -> {
+                                case "value" -> tapValue.setValue(value);
+                                case "exactValue" -> {
                                     if ((Object) tapValue instanceof TapNumberValue numberValue) {
-                                        numberValue.setNumberValue((Number) value);
-                                    } else {
-                                        tapValue.setValue(value);
+                                        numberValue.setExactValue((String) value);
                                     }
                                 }
                                 case "tapType" -> tapValue.setTapType((TapType) value);

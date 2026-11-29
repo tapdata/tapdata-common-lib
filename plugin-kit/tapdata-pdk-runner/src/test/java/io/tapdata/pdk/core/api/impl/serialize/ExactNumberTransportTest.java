@@ -53,6 +53,42 @@ class ExactNumberTransportTest {
         }
     }
 
+    @Test void v2KeepsLegacyDoubleSlotAndIndependentExactPayload() throws Exception {
+        ObjectSerializableImplV2 wire = new ObjectSerializableImplV2();
+        // Decode the property stream with the pre-PR reader's value-only behavior.
+        // Primitive decoding is unchanged; unknown properties were ignored by that reader.
+        java.lang.reflect.Method read = ObjectSerializableImplV2.class.getDeclaredMethod(
+                "toObjectPrivate", java.io.DataInputStream.class,
+                io.tapdata.entity.utils.ObjectSerializable.ToObjectOptions.class);
+        read.setAccessible(true);
+        for (Number input : VALUES) {
+            TapNumberValue original = TapNumberValue.ofNumber(input);
+            for (boolean writeNull : new boolean[]{false, true}) {
+                io.tapdata.entity.utils.ObjectSerializable.FromObjectOptions options =
+                        new io.tapdata.entity.utils.ObjectSerializable.FromObjectOptions();
+                options.setWriteNullValue(writeNull);
+                byte[] bytes = wire.fromObject(original, options);
+                try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes))) {
+                    assertEquals(-128, in.readByte());
+                    assertEquals(1, in.readByte());
+                    assertEquals(ObjectSerializableImplV2.TYPE_TAP_VALUE, in.readByte());
+                    assertEquals(TapNumberValue.class.getName(), in.readUTF());
+                    Double legacyValue = null;
+                    String exactValue = null;
+                    while (in.available() > 1) { // final byte is the TapValue END marker
+                        String key = (String) read.invoke(wire, in, null);
+                        Object value = read.invoke(wire, in, null);
+                        if ("value".equals(key)) legacyValue = (Double) value;
+                        if ("exactValue".equals(key)) exactValue = (String) value;
+                    }
+                    assertEquals(input.doubleValue(), legacyValue);
+                    assertEquals(original.getExactValue(), exactValue);
+                    assertEquals(input, ((TapNumberValue) wire.toObject(bytes)).numberValue());
+                }
+            }
+        }
+    }
+
     @Test void oldDoubleJsonAndV2RemainReadable() {
         JsonParserImpl json = new JsonParserImpl();
         TapNumberValue value = json.fromJson("{\"value\":1.25}", TapNumberValue.class);
