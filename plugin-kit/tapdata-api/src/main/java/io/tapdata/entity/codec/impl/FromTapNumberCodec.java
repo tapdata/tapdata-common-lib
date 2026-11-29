@@ -73,10 +73,18 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
                     && number.getMinValue().compareTo(BigDecimal.valueOf(Long.MIN_VALUE)) >= 0) {
                 long max = number.getMaxValue().longValue();
                 long min = number.getMinValue().longValue();
-                if (Byte.MAX_VALUE >= max && Byte.MIN_VALUE <= min) return value.byteValue();
-                if (Short.MAX_VALUE >= max && Short.MIN_VALUE <= min) return value.shortValue();
-                if (Integer.MAX_VALUE >= max && Integer.MIN_VALUE <= min) return value.intValue();
-                return value.longValue();
+                BigDecimal exact = value instanceof BigDecimal ? (BigDecimal) value
+                        : new BigDecimal(value.toString());
+                if (Integer.MAX_VALUE >= max && Integer.MIN_VALUE <= min) {
+                    // Double narrows to int with saturation, then truncates for byte/short.
+                    int narrowed = exact.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0 ? Integer.MAX_VALUE
+                            : exact.compareTo(BigDecimal.valueOf(Integer.MIN_VALUE)) < 0 ? Integer.MIN_VALUE : value.intValue();
+                    if (Byte.MAX_VALUE >= max && Byte.MIN_VALUE <= min) return (byte) narrowed;
+                    if (Short.MAX_VALUE >= max && Short.MIN_VALUE <= min) return (short) narrowed;
+                    return narrowed;
+                }
+                return exact.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0 ? Long.MAX_VALUE
+                        : exact.compareTo(BigDecimal.valueOf(Long.MIN_VALUE)) < 0 ? Long.MIN_VALUE : value.longValue();
             }
         }
         return value;

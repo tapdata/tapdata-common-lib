@@ -103,9 +103,6 @@ public class TapNumberValue extends AbsBasicTapValue<Double, TapNumber> {
 
     @Override
     public TapType createDefaultTapType() {
-        if (numberValue != null) {
-            return new TapNumber();
-        }
         return new TapNumber().maxValue(BigDecimal.valueOf(Double.MAX_VALUE)).minValue(BigDecimal.valueOf(-Double.MAX_VALUE));
     }
 

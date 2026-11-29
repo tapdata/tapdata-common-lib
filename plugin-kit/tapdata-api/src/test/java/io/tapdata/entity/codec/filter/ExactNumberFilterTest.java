@@ -51,6 +51,30 @@ class ExactNumberFilterTest {
         }
     }
 
+    @Test void exactOverflowKeepsLegacyIntegralSaturationAndNarrowing() {
+        for (boolean enforced : new boolean[]{false, true}) {
+            for (long[] bounds : new long[][]{{Byte.MIN_VALUE, Byte.MAX_VALUE},
+                    {Short.MIN_VALUE, Short.MAX_VALUE}, {Integer.MIN_VALUE, Integer.MAX_VALUE},
+                    {Long.MIN_VALUE, Long.MAX_VALUE}}) {
+                TapNumber target = new TapNumber().scale(0).minValue(BigDecimal.valueOf(bounds[0]))
+                        .maxValue(BigDecimal.valueOf(bounds[1]));
+                for (String text : new String[]{"9223372036854775808", "-9223372036854775809",
+                        "3000000000", "-3000000000", "128", "-129", "32768", "-32769"}) {
+                    Object legacy = throughFilters(enforced, Double.valueOf(text), target);
+                    assertEquals(legacy, throughFilters(enforced, new BigDecimal(text), target));
+                    assertEquals(legacy, throughFilters(enforced, new java.math.BigInteger(text), target));
+                }
+            }
+        }
+    }
+
+    @Test void exactDefaultTypeRetainsLegacyBounds() {
+        TapNumber legacy = (TapNumber) new TapNumberValue(1d).createDefaultTapType();
+        TapNumber exact = (TapNumber) TapNumberValue.ofNumber(new BigDecimal("1E309")).createDefaultTapType();
+        assertEquals(legacy.getMinValue(), exact.getMinValue());
+        assertEquals(legacy.getMaxValue(), exact.getMaxValue());
+    }
+
     @Test void legacyInputsKeepTheirDoubleConversion() {
         ToTapNumberCodec codec = new ToTapNumberCodec();
         for (Object value : new Object[]{1, 2L, (short) 3, (byte) 4, 1.2f, 1.2d,
