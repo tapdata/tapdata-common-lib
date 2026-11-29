@@ -70,6 +70,21 @@ class NumberDeclaredCapacityTest {
         }
     }
 
+    @Test void undeclaredScaleIgnoresTrailingZerosWithoutChangingPayload() throws Exception {
+        for (boolean enforced : new boolean[]{false, true}) {
+            for (String[] pair : new String[][]{{"1", "1.0"}, {"2", "12.000"},
+                    {"10", "9999999999.0"}, {"2", "0.12000"}, {"1", "0.0000"}}) {
+                TapNumber target = runtimeType("oracle-connector/", "NUMBER($precision)", "NUMBER(" + pair[0] + ")");
+                BigDecimal input = new BigDecimal(pair[1]);
+                assertEquals(input, TapNumberFilterCompatibilityTest.throughFilters(enforced, input, target));
+            }
+            TapNumber target = runtimeType("oracle-connector/", "NUMBER($precision)", "NUMBER(1)");
+            for (String text : new String[]{"10.0", "1E+1", "1.2"})
+                assertThrows(ArithmeticException.class, () -> TapNumberFilterCompatibilityTest
+                        .throughFilters(enforced, new BigDecimal(text), target));
+        }
+    }
+
     @Test void declaredNegativeScaleCountsCoefficientDigitsAfterRounding() throws Exception {
         for (String connector : new String[]{"oracle-connector/", "dameng-connector/", "yashandb-connector/"}) {
             TapNumber target = runtimeType(connector, connector.equals("yashandb-connector/")

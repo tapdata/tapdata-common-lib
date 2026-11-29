@@ -406,4 +406,152 @@ class TapNumberSerializationTest {
         }
     }
 
+    public static class GlobalFirstBean { public TapNumberValue number; }
+    public static class RunnerFirstBean { public TapNumberValue number; }
+    public static class AcceptedHostBean { public int value; }
+    public static class DeniedHostBean { public int value; }
+
+    @Test void beanWriterCachesAreIsolatedInBothSerializationOrders() {
+        JsonParser parser = new JsonParserImpl();
+        GlobalFirstBean first = new GlobalFirstBean();
+        first.number = TapNumberValue.ofNumber(new BigDecimal("9007199254740993.00100"));
+        String host = com.alibaba.fastjson.JSON.toJSONString(first);
+        for (String json : new String[]{parser.toJson(first), parser.toJsonWithClass(first),
+                new String(parser.toJsonBytes(first), java.nio.charset.StandardCharsets.UTF_8)}) {
+            assertTrue(json.contains("numberType"), json);
+            assertTrue(json.contains("9007199254740993.00100"), json);
+        }
+        assertEquals(host, com.alibaba.fastjson.JSON.toJSONString(first));
+        RunnerFirstBean second = new RunnerFirstBean();
+        second.number = first.number;
+        assertTrue(parser.toJson(second).contains("numberType"));
+        assertFalse(com.alibaba.fastjson.JSON.toJSONString(second).contains("numberType"));
+    }
+
+    @Test void readsHonorLiveGlobalAutoTypePolicy() {
+        com.alibaba.fastjson.parser.ParserConfig global = com.alibaba.fastjson.parser.ParserConfig.getGlobalInstance();
+        JsonParser parser = new JsonParserImpl();
+        boolean safe = global.isSafeMode();
+        boolean auto = global.isAutoTypeSupport();
+        try {
+            global.addAccept(AcceptedHostBean.class.getName().replace('$', '.'));
+            String accepted = "{\"@type\":\"" + AcceptedHostBean.class.getName() + "\",\"value\":7}";
+            assertInstanceOf(AcceptedHostBean.class, parser.fromJson(accepted));
+            global.setSafeMode(true);
+            for (Runnable read : new Runnable[]{() -> parser.fromJson(accepted),
+                    () -> parser.fromJsonObject(accepted), () -> parser.fromJsonWithClass(accepted),
+                    () -> parser.fromJsonWithClass(parser.toJsonWithClass(TapNumberValue.ofNumber(BigDecimal.TEN))),
+                    () -> parser.fromJson(accepted, Object.class),
+                    () -> parser.fromJsonBytes(accepted.getBytes(java.nio.charset.StandardCharsets.UTF_8), Object.class),
+                    () -> parser.fromJson("[" + accepted + "]", java.util.List.class),
+                    () -> parser.fromJson(accepted, new io.tapdata.entity.utils.TypeHolder<Object>() {})})
+                assertThrows(com.alibaba.fastjson.JSONException.class, read::run);
+            global.setSafeMode(false);
+            global.setAutoTypeSupport(true);
+            global.addDeny(DeniedHostBean.class.getName().replace('$', '.'));
+            String denied = "{\"@type\":\"" + DeniedHostBean.class.getName() + "\"}";
+            assertThrows(com.alibaba.fastjson.JSONException.class, () -> parser.fromJson(denied));
+        } finally {
+            global.setSafeMode(safe);
+            global.setAutoTypeSupport(auto);
+        }
+    }
+
+    public static class CollisionHostA { public int value; }
+    public static class CollisionHostB { public int value; }
+
+    @Test void hostTypeResolutionDoesNotDependOnLocalDeserializerBuckets() throws Exception {
+        JsonParserImpl parser = new JsonParserImpl();
+        java.lang.reflect.Field configField = JsonParserImpl.class.getDeclaredField("numberParserConfig");
+        configField.setAccessible(true);
+        com.alibaba.fastjson.parser.ParserConfig local = (com.alibaba.fastjson.parser.ParserConfig) configField.get(parser);
+        // Force all local registrations into one bucket to make the collision deterministic.
+        java.lang.reflect.Field table = com.alibaba.fastjson.parser.ParserConfig.class.getDeclaredField("deserializers");
+        table.setAccessible(true);
+        table.set(local, new com.alibaba.fastjson.util.IdentityHashMap<java.lang.reflect.Type,
+                com.alibaba.fastjson.parser.deserializer.ObjectDeserializer>(1));
+        com.alibaba.fastjson.parser.ParserConfig global = com.alibaba.fastjson.parser.ParserConfig.getGlobalInstance();
+        for (Class<?> type : new Class<?>[]{CollisionHostA.class, CollisionHostB.class}) {
+            global.getDeserializer(type);
+            global.register(type.getName(), type);
+        }
+        for (Class<?> type : new Class<?>[]{CollisionHostA.class, CollisionHostB.class, CollisionHostA.class})
+            assertInstanceOf(type, parser.fromJsonWithClass("{\"@type\":\"" + type.getName() + "\",\"value\":1}"));
+    }
+
+    public static class ConfiguredBean { public int zero; public String label = "host"; public TapNumberValue number; }
+
+    @Test void isolatedBeanWriterRetainsHostClassFeaturesAndLiveFilters() {
+        com.alibaba.fastjson.serializer.SerializeConfig global = com.alibaba.fastjson.serializer.SerializeConfig.getGlobalInstance();
+        com.alibaba.fastjson.serializer.ObjectSerializer previous = global.get(ConfiguredBean.class);
+        try {
+            JsonParser parser = new JsonParserImpl();
+            ConfiguredBean bean = new ConfiguredBean();
+            bean.number = TapNumberValue.ofNumber(new BigDecimal("1.2300"));
+            global.config(ConfiguredBean.class, com.alibaba.fastjson.serializer.SerializerFeature.NotWriteDefaultValue, true);
+            assertEquals(com.alibaba.fastjson.JSON.toJSONString(bean).contains("\"zero\""),
+                    parser.toJson(bean).contains("\"zero\""));
+            global.addFilter(ConfiguredBean.class, (com.alibaba.fastjson.serializer.NameFilter)
+                    (object, name, value) -> name.equals("label") ? "renamed" : name);
+            assertTrue(parser.toJson(bean).contains("\"renamed\":\"host\""));
+            global.config(ConfiguredBean.class, com.alibaba.fastjson.serializer.SerializerFeature.NotWriteDefaultValue, false);
+            assertEquals(com.alibaba.fastjson.JSON.toJSONString(bean).contains("\"zero\":0"),
+                    parser.toJson(bean).contains("\"zero\":0"));
+        } finally {
+            global.put(ConfiguredBean.class, previous);
+        }
+    }
+
+    public static class GlobalReadFirstBean { public TapNumberValue number; }
+    public static class RunnerReadFirstBean { public TapNumberValue number; }
+
+    @Test void beanReaderCachesAreIsolatedInBothDeserializationOrders() {
+        JsonParser parser = new JsonParserImpl();
+        String legacy = "{\"number\":{\"value\":1.5}}";
+        String exact = "{\"number\":{\"numberType\":\"BigDecimal\",\"value\":{\"number\":\"9007199254740993.00100\"}}}";
+        com.alibaba.fastjson.JSON.parseObject(legacy, GlobalReadFirstBean.class);
+        assertEquals(new BigDecimal("9007199254740993.00100"), parser.fromJson(exact, GlobalReadFirstBean.class).number.getNumberValue());
+        assertEquals(1.5d, com.alibaba.fastjson.JSON.parseObject(legacy, GlobalReadFirstBean.class).number.getValue());
+        assertEquals(new BigDecimal("9007199254740993.00100"), parser.fromJson(exact, RunnerReadFirstBean.class).number.getNumberValue());
+        assertEquals(1.5d, com.alibaba.fastjson.JSON.parseObject(legacy, RunnerReadFirstBean.class).number.getValue());
+        assertEquals(new BigDecimal("9007199254740993.00100"), parser.fromJson(exact, RunnerReadFirstBean.class).number.getNumberValue());
+    }
+
+    @Test void explicitClassLoaderIsScopedToTheRead(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        java.nio.file.Path source = directory.resolve("ScopedHost.java");
+        java.nio.file.Files.write(source, "package loaderfixture; public class ScopedHost { public int value; }"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-d", directory.toString(), source.toString()));
+        com.alibaba.fastjson.parser.ParserConfig.getGlobalInstance().addAccept("loaderfixture.");
+        JsonParser parser = new JsonParserImpl();
+        ClassLoader previous = Thread.currentThread().getContextClassLoader();
+        try (java.net.URLClassLoader loader = new java.net.URLClassLoader(new java.net.URL[]{directory.toUri().toURL()}, null)) {
+            Object result = parser.fromJsonWithClass("{\"@type\":\"loaderfixture.ScopedHost\",\"value\":7}", loader);
+            assertSame(loader, result.getClass().getClassLoader());
+            assertEquals(7, result.getClass().getField("value").get(result));
+            assertSame(previous, Thread.currentThread().getContextClassLoader());
+            assertThrows(com.alibaba.fastjson.JSONException.class, () -> parser.fromJsonWithClass("{invalid", loader));
+            assertSame(previous, Thread.currentThread().getContextClassLoader());
+        }
+    }
+
+    public static class SafePolicyHost { public int value; }
+
+    @Test void warmedReadsHonorGlobalSafeModeChanges() {
+        com.alibaba.fastjson.parser.ParserConfig global = com.alibaba.fastjson.parser.ParserConfig.getGlobalInstance();
+        boolean previous = global.isSafeMode();
+        try {
+            global.getDeserializer(SafePolicyHost.class);
+            JsonParser parser = new JsonParserImpl();
+            String json = "{\"@type\":\"" + SafePolicyHost.class.getName() + "\",\"value\":1}";
+            assertInstanceOf(SafePolicyHost.class, parser.fromJson(json));
+            global.setSafeMode(true);
+            assertThrows(com.alibaba.fastjson.JSONException.class, () -> parser.fromJson(json));
+            assertThrows(com.alibaba.fastjson.JSONException.class, () -> parser.fromJsonWithClass(json));
+        } finally {
+            global.setSafeMode(previous);
+        }
+    }
+
 }

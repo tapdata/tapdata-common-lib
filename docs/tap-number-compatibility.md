@@ -51,9 +51,10 @@ rounding or capacity checks. Parsed DDL precision/scale parameters impose coeffi
 precision validation after exact scale alignment (including padding). Declared negative
 scale rounds to positions left of the decimal point: NUMBER(10,-2) accepts
 999999999900, but rejects 1E+12 and a rounding carry to that value. Without declared
-scale, DDL precision also counts integer zeros implied by a negative input scale;
-NUMBER(10) rejects 1E+10. A selected literal spec
-scale is instead recorded as `scaleUpperLimit`: conversion rounds only when the
+scale, DDL precision ignores trailing fractional zeros for validation without changing
+the output representation, but counts integer zeros implied by a negative scale:
+NUMBER(1) accepts 1.0 and NUMBER(10) rejects 1E+10. A selected literal spec scale is
+instead recorded as `scaleUpperLimit`: conversion rounds only when the
 input scale exceeds that limit and never adds zeros. A literal is selected only
 when no DDL parameter, prefer value or default overrides it. In particular, money
 scale=2 preserves cents, while Mongo DECIMAL128 scale=1000 does not pad small values.
@@ -123,16 +124,24 @@ value, representation and metadata through nested events and repeated recovery.
 The runner's JsonParser uses instance-local numeric adapters, without replacing
 Fastjson's global numeric adapters. Read paths consult live host/global deserializer
 registrations, including registrations added or replaced after parser construction
-and class-aware reads. Write paths delegate non-numeric types to the live global
-SerializeConfig, retaining custom writers, filters and property naming strategies;
+and class-aware reads. Type checks delegate to the live global ParserConfig, including
+safe mode, accept/deny policy and handlers. Default Bean readers keep the host
+metadata but isolate their field adapter caches. Write paths retain live custom
+writers, filters and property naming strategies from the global SerializeConfig;
 the exact TapNumberValue adapter remains local. Its metadata field names follow the
 host property naming strategy; readers accept both historical camelCase and the
 standard Fastjson naming strategies. Nested originValue objects use the host's
 normal typed deserialization; only numeric schema/envelope metadata bypasses
-special-key handling. Type-name lookup mirrors host adapters on first resolution,
-while subsequent reads retain Fastjson safety checks and live adapter replacement.
-Fastjson
-retains its existing bean/field adapter caching behavior after first use. Finite legacy Double payloads retain a numeric
+special-key handling; rejected originValue types still fail under the host policy.
+Default Bean writers also keep field caches local, preventing either host-first or
+runner-first serialization from changing the other configuration. Host Bean metadata
+(including runtime class features) is reused; the pinned Fastjson 1.2.83 exposes it
+only through protected fields: beanInfo is read once per local writer and live filter
+references are copied at write time. The host writer and its fast ASM path are not
+modified. Explicit per-call loaders use a scoped context loader restored on success
+or failure; type checks continue to use the host policy. Custom
+reader/writer implementations retain their own behavior. Fastjson retains its existing
+field adapter caching behavior within each configuration after first use. Finite legacy Double payloads retain a numeric
 `value`; exact representations use a `numberType` and textual number in a `value`
 object. Non-finite floats and signed zero also use this explicit form. Numeric
 schema subtypes are restored using a fixed allowlist and `typeName`. Malformed

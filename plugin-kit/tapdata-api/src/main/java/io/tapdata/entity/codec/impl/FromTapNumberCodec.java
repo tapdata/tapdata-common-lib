@@ -59,13 +59,14 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
                 ? RoundingMode.DOWN : RoundingMode.HALF_UP);
         checkBounds(decimal, type, value);
         if (!Boolean.FALSE.equals(type.getPrecisionDeclared()) && type.getPrecision() != null) {
-            long digits = decimal.precision();
-            // Without a declared scale, DDL precision counts exponent-implied integer zeros.
-            // Declared scale already aligns the coefficient, including negative scale.
-            // Keep the significant-digit contract for old/manual schemas (flag == null).
-            if (!Boolean.TRUE.equals(type.getScaleDeclared())
-                    && Boolean.TRUE.equals(type.getPrecisionDeclared()) && decimal.signum() != 0)
-                digits -= Math.min((long) decimal.scale(), 0L);
+            boolean precisionOnly = !Boolean.TRUE.equals(type.getScaleDeclared())
+                    && Boolean.TRUE.equals(type.getPrecisionDeclared());
+            // Trailing fractional zeros do not consume capacity. Preserve the output
+            // representation and old/manual schemas' significant-digit contract.
+            BigDecimal coefficient = precisionOnly ? decimal.stripTrailingZeros() : decimal;
+            long digits = coefficient.precision();
+            if (precisionOnly && coefficient.signum() != 0)
+                digits -= Math.min((long) coefficient.scale(), 0L);
             if (digits > type.getPrecision())
                 throw new ArithmeticException("Number exceeds target precision: " + value);
         }

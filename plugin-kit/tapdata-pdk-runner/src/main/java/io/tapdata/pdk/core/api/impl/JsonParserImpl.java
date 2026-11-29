@@ -4,8 +4,10 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.parser.Feature;
 import com.alibaba.fastjson.parser.ParserConfig;
 import com.alibaba.fastjson.parser.deserializer.ObjectDeserializer;
+import com.alibaba.fastjson.parser.deserializer.JavaBeanDeserializer;
 import com.alibaba.fastjson.serializer.SerializerFeature;
 import com.alibaba.fastjson.serializer.ObjectSerializer;
+import com.alibaba.fastjson.serializer.JavaBeanSerializer;
 import com.alibaba.fastjson.serializer.SerializeConfig;
 import io.tapdata.entity.schema.value.TapNumberValue;
 import io.tapdata.entity.annotations.Implementation;
@@ -20,13 +22,13 @@ import java.lang.reflect.Type;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Implementation(JsonParser.class)
 public class JsonParserImpl implements JsonParser {
     // Numeric adapters stay local; other adapters come from live host registrations.
     private final SerializeConfig numberSerializeConfig = new SerializeConfig() {
+        private final java.util.Map<ObjectSerializer, ObjectSerializer> beans = new ConcurrentHashMap<>();
         @Override
         public ObjectSerializer getObjectWriter(Class<?> clazz) {
             return getObjectWriter(clazz, true);
@@ -34,10 +36,15 @@ public class JsonParserImpl implements JsonParser {
 
         @Override
         public ObjectSerializer getObjectWriter(Class<?> clazz, boolean create) {
-            // Delegate bean creation as well as adapter lookup so the host's naming
-            // strategy, filters and live writer replacements retain their old behavior.
-            return clazz == TapNumberValue.class ? get(clazz)
-                    : SerializeConfig.getGlobalInstance().getObjectWriter(clazz, create);
+            if (clazz == TapNumberValue.class) return get(clazz);
+            SerializeConfig global = SerializeConfig.getGlobalInstance();
+            ObjectSerializer writer = global.getObjectWriter(clazz, create);
+            // FieldSerializer caches the runtime writer: sharing a bean writer would
+            // let the first caller choose numeric adapters for both configurations.
+            if (writer != null && (writer.getClass() == JavaBeanSerializer.class
+                    || writer.getClass().getName().startsWith("com.alibaba.fastjson.serializer.ASMSerializer_")))
+                return beans.computeIfAbsent(writer, key -> new LocalBeanWriter((JavaBeanSerializer) key));
+            return writer;
         }
     };
     private final ParserConfig numberParserConfig = newNumberParserConfig();
@@ -46,46 +53,88 @@ public class JsonParserImpl implements JsonParser {
     private static ParserConfig newNumberParserConfig() {
         // Consult live host registrations before local bean caches.
         ParserConfig config = new ParserConfig() {
-            private final Set<String> resolvedNames = ConcurrentHashMap.newKeySet();
+            private final java.util.Map<ObjectDeserializer, ObjectDeserializer> beans = new ConcurrentHashMap<>();
+
+            private ObjectDeserializer localReader(ObjectDeserializer reader) {
+                if (reader.getClass() == JavaBeanDeserializer.class
+                        || reader.getClass().getName().startsWith("com.alibaba.fastjson.parser.deserializer.FastjsonASMDeserializer_"))
+                    return beans.computeIfAbsent(reader, key -> new JavaBeanDeserializer(this,
+                            ((JavaBeanDeserializer) key).beanInfo));
+                return reader;
+            }
 
             @Override
             public Class<?> checkAutoType(String typeName, Class<?> expectClass, int features) {
-                // Mirror a host registration only on first resolution, never on the hot
-                // path. Keep Fastjson's safety/expected-class checks on every read.
-                if (typeName != null && !resolvedNames.contains(typeName)) {
-                    synchronized (this) {
-                        if (!resolvedNames.contains(typeName)) {
-                            ParserConfig global = ParserConfig.getGlobalInstance();
-                            Class<?> registered = global.getDeserializers().findClass(typeName);
-                            if (registered != null && registered != TapNumberValue.class)
-                                putDeserializer(registered, global.getDeserializers().get(registered));
-                            Class<?> resolved = super.checkAutoType(typeName, expectClass, features);
-                            if (resolved != null) resolvedNames.add(typeName);
-                            return resolved;
-                        }
-                    }
-                }
-                return super.checkAutoType(typeName, expectClass, features);
+                // Use the host policy on every read, including changes made after construction.
+                // The local numeric codec supplies a known expected class, without
+                // registering a numeric adapter or allowlist in the host config.
+                Class<?> expected = expectClass == null && TapNumberValue.class.getName().equals(typeName)
+                        ? TapNumberValue.class : expectClass;
+                return ParserConfig.getGlobalInstance().checkAutoType(typeName, expected, features);
             }
 
             @Override
             public ObjectDeserializer getDeserializer(Type type) {
                 if (type == TapNumberValue.class) return super.getDeserializer(type);
-                ObjectDeserializer registered = ParserConfig.getGlobalInstance().getDeserializers().get(type);
-                return registered != null ? registered : super.getDeserializer(type);
+                return localReader(ParserConfig.getGlobalInstance().getDeserializer(type));
             }
 
             @Override
             public ObjectDeserializer getDeserializer(Class<?> clazz, Type type) {
                 if (clazz == TapNumberValue.class) return super.getDeserializer(clazz, type);
-                ObjectDeserializer registered = ParserConfig.getGlobalInstance().getDeserializers().get(type);
-                if (registered == null)
-                    registered = ParserConfig.getGlobalInstance().getDeserializers().get(clazz);
-                return registered != null ? registered : super.getDeserializer(clazz, type);
+                return localReader(ParserConfig.getGlobalInstance().getDeserializer(clazz, type));
             }
         };
         config.putDeserializer(TapNumberValue.class, new TapNumberValueJsonCodec());
         return config;
+    }
+
+    private static final class LocalBeanWriter implements ObjectSerializer {
+        // Fastjson 1.2.83 has no metadata/filter snapshot API. Copy only host
+        // metadata and filter references; never share its runtime field caches.
+        private static final java.lang.reflect.Field BEAN_INFO;
+        private static final java.lang.reflect.Field[] FILTERS;
+        static {
+            try {
+                BEAN_INFO = JavaBeanSerializer.class.getDeclaredField("beanInfo");
+                BEAN_INFO.setAccessible(true);
+                String[] names = {"beforeFilters", "afterFilters", "nameFilters", "propertyPreFilters",
+                        "propertyFilters", "valueFilters", "contextValueFilters", "labelFilters", "writeDirect"};
+                FILTERS = new java.lang.reflect.Field[names.length];
+                for (int i = 0; i < names.length; i++) {
+                    FILTERS[i] = com.alibaba.fastjson.serializer.SerializeFilterable.class.getDeclaredField(names[i]);
+                    FILTERS[i].setAccessible(true);
+                }
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+
+        private final JavaBeanSerializer host;
+        private final ObjectSerializer local;
+
+        LocalBeanWriter(JavaBeanSerializer host) {
+            this.host = host;
+            try {
+                local = SerializeConfig.getGlobalInstance().createJavaBeanSerializer(
+                        (com.alibaba.fastjson.serializer.SerializeBeanInfo) BEAN_INFO.get(host));
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException("Cannot isolate Fastjson bean writer", e);
+            }
+        }
+
+        @Override
+        public void write(com.alibaba.fastjson.serializer.JSONSerializer serializer, Object object,
+                          Object fieldName, Type fieldType, int features) throws java.io.IOException {
+            try {
+                // Read fields directly: host get*Filters() lazily allocates lists and
+                // disables ASM, which would itself change the host's output behavior.
+                for (java.lang.reflect.Field field : FILTERS) field.set(local, field.get(host));
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException("Cannot retain Fastjson host filters", e);
+            }
+            local.write(serializer, object, fieldName, fieldType, features);
+        }
     }
 
     public JsonParser configGlobalAbstractClassDetectors(Class<?> type, List<AbstractClassDetector> abstractClassDetectors) {
@@ -112,11 +161,18 @@ public class JsonParserImpl implements JsonParser {
 
     @Override
     public Object fromJsonWithClass(String json, ClassLoader classLoader) {
-        // Keep per-call class loaders out of the shared config.
-        ParserConfig parserConfig = classLoader == null ? numberParserConfig : newNumberParserConfig();
-        if (classLoader != null)
-            parserConfig.setDefaultClassLoader(classLoader);
-        return JSON.parseObject(json, DataMap.class, parserConfig, Feature.OrderedField, Feature.DisableCircularReferenceDetect);
+        if (classLoader == null)
+            return JSON.parseObject(json, DataMap.class, numberParserConfig, Feature.OrderedField, Feature.DisableCircularReferenceDetect);
+        // Host type checks use Fastjson's context-loader fallback. Scope an explicit
+        // loader to this call without mutating the shared/global ParserConfig.
+        Thread thread = Thread.currentThread();
+        ClassLoader previous = thread.getContextClassLoader();
+        try {
+            thread.setContextClassLoader(classLoader);
+            return JSON.parseObject(json, DataMap.class, numberParserConfig, Feature.OrderedField, Feature.DisableCircularReferenceDetect);
+        } finally {
+            thread.setContextClassLoader(previous);
+        }
     }
 
     @Override
