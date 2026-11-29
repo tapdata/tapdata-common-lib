@@ -363,13 +363,17 @@ public class TapNumberMapping extends TapMapping {
         return tapNumber()
                 .binaryFloat(binaryFloat)
                 // Range/prefer values describe matching, not the capacity of an unqualified DDL type.
-                .precisionDeclared(precisionStr != null
-                        || literalPrecision && preferPrecision == null && defaultPrecision == null)
-                .scaleDeclared(scaleStr != null
-                        || literalScale && preferScale == null && defaultScale == null)
+                .precisionDeclared(precisionStr != null)
+                .scaleDeclared(scaleStr != null)
+                .scaleUpperLimit(scaleStr == null && literalScale
+                        && preferScale == null && defaultScale == null ? scale : null)
                 .boundsDeclared(hasBitVariable ? lengthStr != null && !Boolean.FALSE.equals(fixed)
                         : !hasPrecisionScaleVariable && (explicitBounds
-                            || length != null && !Boolean.FALSE.equals(fixed)))
+                            || length != null && !Boolean.FALSE.equals(fixed)
+                            // Without explicit bounds/width, a selected literal precision
+                            // supplies the decimal capacity through the derived value range.
+                            || length == null && literalPrecision
+                                && preferPrecision == null && defaultPrecision == null))
                 .fixed(fixed)
                 .precision(precision)
                 .scale(scale)

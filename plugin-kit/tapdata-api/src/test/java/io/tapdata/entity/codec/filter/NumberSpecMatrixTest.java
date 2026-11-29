@@ -29,6 +29,39 @@ class NumberSpecMatrixTest {
                 + spec.getString("path") + ":" + spec.getString("expression"), () -> checkSpec(spec)));
     }
 
+    @TestFactory Stream<DynamicTest> numericSpecsAcceptOwnBoundsAndNeverPadLiteralScale() throws Exception {
+        List<JSONObject> specs;
+        try (InputStream input = getClass().getResourceAsStream("/compat/number-specs.json")) {
+            specs = JSON.parseArray(new String(com.google.common.io.ByteStreams.toByteArray(input),
+                    java.nio.charset.StandardCharsets.UTF_8), JSONObject.class);
+        }
+        assertEquals(771, specs.size());
+        return specs.stream().map(spec -> DynamicTest.dynamicTest(spec.getString("path") + ":"
+                + spec.getString("expression"), () -> {
+            TapNumber target = (TapNumber) TapMapping.build(spec.getJSONObject("entry"))
+                    .toTapType(spec.getString("expression"), Collections.emptyMap());
+            // Binary targets use IEEE capacity, already checked by the full magnitude matrix.
+            if (spec.getBooleanValue("binary")) return;
+            for (boolean enforced : new boolean[]{false, true}) {
+                for (BigDecimal bound : Arrays.asList(target.getMinValue(), target.getMaxValue())) {
+                    if (bound == null) continue;
+                    Object actual = assertDoesNotThrow(() -> TapNumberFilterCompatibilityTest
+                            .throughFilters(enforced, bound, target), "must accept own boundary " + bound);
+                    assertEquals(0, bound.compareTo(new BigDecimal(actual.toString())), "boundary value changed");
+                }
+                for (String text : new String[]{"0", "1", "1.5", "12.34", "12.345"}) {
+                    BigDecimal input = new BigDecimal(text);
+                    if (target.getMinValue() != null && input.compareTo(target.getMinValue()) < 0
+                            || target.getMaxValue() != null && input.compareTo(target.getMaxValue()) > 0) continue;
+                    Object actual = assertDoesNotThrow(() -> TapNumberFilterCompatibilityTest
+                            .throughFilters(enforced, input, target), text);
+                    if (actual instanceof BigDecimal)
+                        assertTrue(((BigDecimal) actual).scale() <= input.scale(), "unexpected padding: " + text);
+                }
+            }
+        }));
+    }
+
     private void checkSpec(JSONObject spec) {
         checkSpec(spec, Collections.emptyMap());
         if ("TapCoefficientFloat".equals(spec.getJSONObject("entry").getString("to"))) {

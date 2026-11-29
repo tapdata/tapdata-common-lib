@@ -74,9 +74,14 @@ public class FromTapNumberCodec implements FromTapValueCodec<TapNumberValue> {
         // Integral mappings may omit scale as well as fixed.
         if (scale == null && integralWidth && (type.getScale() == null || type.getScale() == 0))
             scale = 0;
+        // A literal spec scale is a ceiling, not a request to pad every output value.
+        // DDL scale and old/manual schemas retain exact scale alignment.
+        if (scale == null && type.getScaleUpperLimit() != null)
+            scale = Math.min(decimal.scale(), type.getScaleUpperLimit());
         // Decimal mappings also derive min/max from precision. Only a storage width
         // without a floating marker identifies an integer; bounds alone do not.
-        boolean integerTarget = scale != null && scale == 0 && integralWidth;
+        boolean integerTarget = scale != null && scale == 0 && integralWidth
+                && (type.getScale() == null || type.getScale() == 0);
         // Validate the converted value: rounding can carry into an overflowing digit.
         if (scale != null) decimal = decimal.setScale(scale, integerTarget
                 ? java.math.RoundingMode.DOWN : java.math.RoundingMode.HALF_UP);

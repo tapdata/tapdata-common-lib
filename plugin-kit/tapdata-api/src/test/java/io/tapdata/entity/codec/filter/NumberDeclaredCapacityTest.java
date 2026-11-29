@@ -85,7 +85,8 @@ class NumberDeclaredCapacityTest {
             assertEquals(new BigDecimal("12.35"), TapNumberFilterCompatibilityTest.throughFilters(
                     enforced, new BigDecimal("12.345"), money));
         }
-        assertEquals(Boolean.TRUE, money.getScaleDeclared());
+        assertEquals(Boolean.FALSE, money.getScaleDeclared());
+        assertEquals(2, money.getScaleUpperLimit());
     }
 
     @Test void literalPrecisionConstrainsCapacityWithoutApplyingPreferredScale() throws Exception {
@@ -96,7 +97,8 @@ class NumberDeclaredCapacityTest {
             assertThrows(ArithmeticException.class, () -> TapNumberFilterCompatibilityTest.throughFilters(
                     enforced, new BigDecimal("12345678901234567890123456789012345"), decimal));
         }
-        assertEquals(Boolean.TRUE, decimal.getPrecisionDeclared());
+        assertEquals(Boolean.FALSE, decimal.getPrecisionDeclared());
+        assertEquals(Boolean.TRUE, decimal.getBoundsDeclared());
         assertEquals(Boolean.FALSE, decimal.getScaleDeclared());
     }
 
@@ -120,8 +122,9 @@ class NumberDeclaredCapacityTest {
             io.tapdata.entity.mapping.type.TapNumberMapping mapping = new io.tapdata.entity.mapping.type.TapNumberMapping();
             mapping.from(JSON.parseObject(entries[i]));
             TapNumber target = (TapNumber) mapping.toTapType("DECIMAL", Collections.emptyMap());
-            assertEquals(i == 0, target.getPrecisionDeclared());
-            assertEquals(i == 0, target.getScaleDeclared());
+            assertEquals(Boolean.FALSE, target.getPrecisionDeclared());
+            assertEquals(Boolean.FALSE, target.getScaleDeclared());
+            assertEquals(i == 0 ? Integer.valueOf(2) : null, target.getScaleUpperLimit());
             Map<String, String> params = new HashMap<>();
             params.put("precision", "22");
             params.put("scale", "8");
@@ -133,6 +136,58 @@ class NumberDeclaredCapacityTest {
                         TapNumberFilterCompatibilityTest.throughFilters(enforced,
                                 new BigDecimal("12345678901234"), explicit));
             }
+        }
+    }
+
+    @Test void literalPrecisionDoesNotOverrideExplicitStorageBounds() throws Exception {
+        String[][] cases = {
+            {"bigquery-connector/", "INT64", "INT64", "1723456789012"},
+            {"bigquery-connector/", "INT64", "INT64", "9223372036854775807"},
+            {"sybase-connector/", "bigint[($zerofill)]", "bigint", "1234"},
+            {"sybase-connector/", "smallint[($zerofill)]", "smallint", "32767"},
+            {"huawei-cloud-gaussdb-connector/", "money", "money", "92233720368547758.07"}
+        };
+        for (String[] c : cases) {
+            TapNumber target = runtimeType(c[0], c[1], c[2]);
+            for (boolean enforced : new boolean[]{false, true}) {
+                BigDecimal expected = new BigDecimal(c[3]);
+                Object actual = TapNumberFilterCompatibilityTest.throughFilters(enforced, expected, target);
+                assertEquals(0, expected.compareTo(new BigDecimal(actual.toString())), Arrays.toString(c));
+            }
+        }
+    }
+
+    @Test void literalScaleNeverPadsAndSurvivesSchemaTransport() throws Exception {
+        TapNumber mongo = runtimeType("mongodb-lower-connector/", "DECIMAL128", "DECIMAL128");
+        TapNumber money = runtimeType("huawei-cloud-gaussdb-connector/", "money", "money");
+        for (TapNumber target : Arrays.asList(mongo, money)) {
+            TapNumber clone = (TapNumber) target.cloneTapType();
+            TapNumber json = JSON.parseObject(JSON.toJSONString(target), TapNumber.class);
+            assertEquals(target.getScaleUpperLimit(), clone.getScaleUpperLimit());
+            assertEquals(target.getScaleUpperLimit(), json.getScaleUpperLimit());
+            for (TapNumber transported : Arrays.asList(target, clone, json)) {
+                for (boolean enforced : new boolean[]{false, true}) {
+                    for (String text : new String[]{"12.34", "1.5", "1"}) {
+                        BigDecimal expected = new BigDecimal(text);
+                        Object actual = TapNumberFilterCompatibilityTest.throughFilters(enforced, expected, transported);
+                        assertEquals(0, expected.compareTo(new BigDecimal(actual.toString())));
+                        if (actual instanceof BigDecimal)
+                            assertEquals(expected.scale(), ((BigDecimal) actual).scale());
+                    }
+                }
+            }
+        }
+        assertNull(JSON.parseObject("{}", TapNumber.class).getScaleUpperLimit());
+    }
+
+    @Test void literalScaleZeroOnIntegerWidthStillTruncatesAndNarrows() {
+        io.tapdata.entity.mapping.type.TapNumberMapping mapping = new io.tapdata.entity.mapping.type.TapNumberMapping();
+        mapping.from(JSON.parseObject("{\"to\":\"TapNumber\",\"bit\":32,\"scale\":0}"));
+        TapNumber target = (TapNumber) mapping.toTapType("INT", Collections.emptyMap());
+        for (boolean enforced : new boolean[]{false, true}) {
+            assertEquals(1000, TapNumberFilterCompatibilityTest.throughFilters(enforced, new BigDecimal("1e3"), target));
+            assertEquals(12, TapNumberFilterCompatibilityTest.throughFilters(enforced, new BigDecimal("12.34"), target));
+            assertEquals(-12, TapNumberFilterCompatibilityTest.throughFilters(enforced, new BigDecimal("-12.34"), target));
         }
     }
 

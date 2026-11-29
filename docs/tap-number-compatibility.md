@@ -44,10 +44,16 @@ apply after conversion, so rounding carry that exceeds a declared capacity is re
 `precisionDeclared`, `scaleDeclared` and `boundsDeclared` distinguish hard constraints
 from matching hints. Mapping precision/scale ranges, prefer values and defaults
 remain available for type matching, but do not by themselves impose record-level
-rounding or capacity checks. Parsed DDL precision/scale parameters and numeric
-literal precision/scale selected from a spec impose those constraints. A literal
-is selected only when no DDL parameter, prefer value or default overrides it.
-In particular, money scale=2 preserves cents even when the mapping also has bit.
+rounding or capacity checks. Parsed DDL precision/scale parameters impose total-digit
+validation and exact scale alignment (including padding). A selected literal spec
+scale is instead recorded as `scaleUpperLimit`: conversion rounds only when the
+input scale exceeds that limit and never adds zeros. A literal is selected only
+when no DDL parameter, prefer value or default overrides it. In particular, money
+scale=2 preserves cents, while Mongo DECIMAL128 scale=1000 does not pad small values.
+Literal spec precision remains a matching hint, since some integer specs express
+byte widths or approximate precision there. Explicit value ranges and integer
+storage widths determine capacity first. If neither is present, a selected literal
+precision supplies the derived decimal bounds (e.g. HANA DECIMAL's 34 digits).
 Ignoring a matching-only positive scale must never imply an integer target.
 Explicit value ranges and integral storage widths retain bounds checks. This avoids applying a preferred (20,8) to an unqualified Oracle NUMBER,
 or Mongo DECIMAL128's default (30,10) to its 34-digit coefficient.
@@ -171,8 +177,11 @@ The spec matrix snapshots every numeric entry from both connector repositories,
 including query-only and template entries, and exercises ten value magnitudes in
 both filters with exact and legacy payloads. This inventory checks binary conversion,
 absence of decimal-to-binary narrowing, and legacy compatibility; it does not
-infer correct decimal capacity from the generated target itself. Independent
-runtime DDL/spec tests assert legal values for Oracle NUMBER/NUMBER(*,8), JSON,
+infer correct decimal capacity from the generated target itself.
+A second 771-entry property matrix requires each non-binary mapping to accept its
+own min/max without changing their numeric values and forbids padding in unqualified
+literal-scale conversions. Binary bounds are checked against IEEE capacity by the
+magnitude matrix. Independent runtime DDL/spec tests assert legal values for Oracle NUMBER/NUMBER(*,8), JSON,
 Kafka, CSV, ActiveMQ, Snowflake DECFLOAT, Mongo DECIMAL128 and HANA DECIMAL,
 plus declared NUMBER(p,s) rounding/overflow and NUMBER(p,0) BigDecimal semantics. Legacy results are compared with a
 frozen origin/main codec. Regenerate the snapshot with:

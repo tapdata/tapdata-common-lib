@@ -51,6 +51,12 @@ public class TapNumber extends TapType {
     public Boolean getScaleDeclared() { return scaleDeclared; }
     public void setScaleDeclared(Boolean value) { this.scaleDeclared = value; }
 
+    /** Selected literal spec scale is an upper limit; unlike DDL scale it never pads zeros. */
+    private Integer scaleUpperLimit;
+    public TapNumber scaleUpperLimit(Integer value) { this.scaleUpperLimit = value; return this; }
+    public Integer getScaleUpperLimit() { return scaleUpperLimit; }
+    public void setScaleUpperLimit(Integer value) { this.scaleUpperLimit = value; }
+
     private Boolean boundsDeclared;
     public TapNumber boundsDeclared(Boolean value) { this.boundsDeclared = value; return this; }
     public Boolean getBoundsDeclared() { return boundsDeclared; }
@@ -179,6 +185,7 @@ public class TapNumber extends TapType {
                 .binaryFloat(binaryFloat)
                 .precisionDeclared(precisionDeclared)
                 .scaleDeclared(scaleDeclared)
+                .scaleUpperLimit(scaleUpperLimit)
                 .boundsDeclared(boundsDeclared)
                 .bit(bit)
                 .precision(precision)
