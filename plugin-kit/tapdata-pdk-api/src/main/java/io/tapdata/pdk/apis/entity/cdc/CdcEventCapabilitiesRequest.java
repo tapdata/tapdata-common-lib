@@ -19,14 +19,15 @@ public final class CdcEventCapabilitiesRequest {
 
     public CdcEventCapabilitiesRequest(List<String> tableIds, String readVariant,
                                        CdcStartPosition startPosition, Map<String, Object> readOptions) {
-        List<String> tables = new ArrayList<>(tableIds);
+        List<String> tables = new ArrayList<>(Objects.requireNonNull(tableIds, "tableIds"));
         if (tables.isEmpty() || tables.contains(null) || new HashSet<>(tables).size() != tables.size()) {
             throw new IllegalArgumentException("tableIds must contain one or more unique table IDs");
         }
         this.tableIds = Collections.unmodifiableList(tables);
         this.readVariant = Objects.requireNonNull(readVariant, "readVariant");
         this.startPosition = Objects.requireNonNull(startPosition, "startPosition");
-        this.readOptions = Collections.unmodifiableMap(new LinkedHashMap<>(readOptions));
+        this.readOptions = Collections.unmodifiableMap(
+                new LinkedHashMap<>(Objects.requireNonNull(readOptions, "readOptions")));
     }
 
     /** Opaque, case-sensitive table identifiers as supplied to the reader. */

@@ -3,6 +3,7 @@ package io.tapdata.pdk.apis.entity.cdc;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * CDC evidence scoped to the tables and effective read in the request.
@@ -10,7 +11,8 @@ import java.util.Map;
  * <p>A table override replaces the entire default map for that table. A missing or invalid entry
  * in the selected map is UNKNOWN for that event and does not fall back to the default. Each
  * nonempty default and each explicit override should contain UPDATE and DELETE in v1.
- * The host ignores other event keys and tables outside the request.
+ * An explicit null table override is treated as empty evidence. The host ignores other event
+ * keys and tables outside the request.
  */
 public final class CdcEventCapabilitiesResult {
     public static final int SCHEMA_VERSION = 1;
@@ -24,10 +26,12 @@ public final class CdcEventCapabilitiesResult {
     public CdcEventCapabilitiesResult(int schemaVersion, Map<String, CdcEventCapability> defaultCapabilities,
                                       Map<String, Map<String, CdcEventCapability>> tableOverrides) {
         this.schemaVersion = schemaVersion;
-        this.defaultCapabilities = Collections.unmodifiableMap(new LinkedHashMap<>(defaultCapabilities));
+        this.defaultCapabilities = Collections.unmodifiableMap(
+                new LinkedHashMap<>(Objects.requireNonNull(defaultCapabilities, "defaultCapabilities")));
         Map<String, Map<String, CdcEventCapability>> overrides = new LinkedHashMap<>();
-        tableOverrides.forEach((table, events) -> overrides.put(table,
-                events == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(events))));
+        Objects.requireNonNull(tableOverrides, "tableOverrides").forEach((table, events) ->
+                overrides.put(table, events == null ? Collections.emptyMap()
+                        : Collections.unmodifiableMap(new LinkedHashMap<>(events))));
         this.tableOverrides = Collections.unmodifiableMap(overrides);
     }
 

@@ -224,7 +224,8 @@ public class  ConnectorFunctions extends ConnectionFunctions<ConnectorFunctions>
         for(Field field : allFields) {
             try {
                 Object value = field.get(this);
-                if(value instanceof TapFunction) {
+                // The optional CDC probe is discovered through its dedicated getter.
+                if (value instanceof TapFunction && field.getType() != CdcEventCapabilitiesFunction.class) {
                     String fieldName = field.getName();
 //                    if(fieldName.endsWith("Function")) {
 //                        fieldName = fieldName.substring(0, fieldName.length() - "Function".length());
