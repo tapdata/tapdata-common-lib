@@ -29,6 +29,7 @@ public class  ConnectorFunctions extends ConnectionFunctions<ConnectorFunctions>
     protected ReleaseExternalFunction releaseExternalFunction;
     protected BatchReadFunction batchReadFunction;
     protected StreamReadFunction streamReadFunction;
+    protected CdcEventCapabilitiesFunction cdcEventCapabilitiesFunction;
     protected StreamReadOneByOneFunction streamReadOneByOneFunction;
     protected BatchCountFunction batchCountFunction;
     protected TimestampToStreamOffsetFunction timestampToStreamOffsetFunction;
@@ -223,7 +224,8 @@ public class  ConnectorFunctions extends ConnectionFunctions<ConnectorFunctions>
         for(Field field : allFields) {
             try {
                 Object value = field.get(this);
-                if(value instanceof TapFunction) {
+                // The optional CDC probe is discovered through its dedicated getter.
+                if (value instanceof TapFunction && field.getType() != CdcEventCapabilitiesFunction.class) {
                     String fieldName = field.getName();
 //                    if(fieldName.endsWith("Function")) {
 //                        fieldName = fieldName.substring(0, fieldName.length() - "Function".length());
@@ -375,6 +377,11 @@ public class  ConnectorFunctions extends ConnectionFunctions<ConnectorFunctions>
         streamReadFunction = function;
         return this;
     }
+    public ConnectorFunctions supportCdcEventCapabilities(CdcEventCapabilitiesFunction function) {
+        cdcEventCapabilitiesFunction = function;
+        return this;
+    }
+
     public ConnectorFunctions supportOneByOneStreamRead(StreamReadOneByOneFunction function) {
         streamReadOneByOneFunction = function;
         return this;
@@ -482,6 +489,11 @@ public class  ConnectorFunctions extends ConnectionFunctions<ConnectorFunctions>
 
     public StreamReadFunction getStreamReadFunction() {
         return streamReadFunction;
+    }
+
+    /** Returns the optional CDC capability probe, or null when the connector did not register one. */
+    public CdcEventCapabilitiesFunction getCdcEventCapabilitiesFunction() {
+        return cdcEventCapabilitiesFunction;
     }
 
     public StreamReadOneByOneFunction getStreamReadOneByOneFunction() {

@@ -1,6 +1,6 @@
 # Existing error contracts and maintenance
 
-The production annotations, exceptions, scanner, versions and dependency graph are unchanged. The standalone `contract-tests` directory supplies regression tests and a maintenance exercise; it is not part of the production reactor, BOM or published API. Its collector and exporter are feasibility witnesses, not a replacement for the existing scanner or a delivered product adapter.
+The production annotations, exceptions, scanner and dependency behavior are preserved. The standalone `contract-tests` directory supplies error and optional CDC API contract tests and a maintenance exercise; it is not part of the production reactor, BOM or published API. Its collector and exporter are feasibility witnesses, not a replacement for the existing scanner or a delivered product adapter.
 
 ## Ownership and numbering
 
@@ -41,13 +41,13 @@ set -eu
 exercise_dir=$(mktemp -d "${TMPDIR:-/tmp}/existing-errors.XXXXXX")
 repo="$exercise_dir/repository"
 mvn -B -ntp -Dmaven.repo.local="$repo" -Pjdk-17 \
-  -pl error-code-root/error-code-bom,error-code-root/error-code-scanner,error-code-root/pdk-error-code,plugin-kit/tapdata-api \
+  -pl error-code-root/error-code-bom,error-code-root/error-code-scanner,error-code-root/pdk-error-code,plugin-kit/tapdata-pdk-api \
   -am clean install
 mvn -B -ntp -Dmaven.repo.local="$repo" \
   -f error-code-root/contract-tests/pom.xml clean verify
 ```
 
-Expected: both commands succeed; `ExistingErrorContractTest` has no failures or skips. A dependency/network/setup failure is not a passed test. JDK 17 success is not proof of a complete JDK 8 producer build: the existing API sources have separate known Java 8 compilation limitations. Frozen old callers and real connector/Flow Engine runtime checks remain separate compatibility evidence.
+Expected: both commands succeed; the standalone contract tests have no failures or skips. A dependency/network/setup failure is not a passed test. JDK 17 success is not proof of a complete JDK 8 producer build: the existing API sources have separate known Java 8 compilation limitations. Frozen old callers and real connector/Flow Engine runtime checks remain separate compatibility evidence.
 
 ## Manual exercise
 
