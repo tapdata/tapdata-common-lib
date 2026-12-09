@@ -180,4 +180,8 @@ public interface PDKExCode_10 {
 
 	@TapExCode()
 	String CONFIG_ERROR = "10013";
+
+	@TapExCode(describe = "Restart the task before retrying this operation",
+			describeCN = "此操作需要重启任务后重试")
+	String TASK_RETRY_ONLY = "10014";
 }

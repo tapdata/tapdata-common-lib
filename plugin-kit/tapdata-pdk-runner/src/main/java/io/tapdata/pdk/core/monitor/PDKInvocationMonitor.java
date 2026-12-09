@@ -144,14 +144,14 @@ public class PDKInvocationMonitor implements MemoryFetcher {
                     if (retryTimes > 0) {
                         RetryUtils.autoRetry(node, method, invoker.runnable(() -> node.applyClassLoaderContext(() -> invokePDKMethodPrivate(method, r, message, logTag, errorConsumer))));
                     } else {
-                        node.applyClassLoaderContext(() -> invokePDKMethodPrivate(method, r, message, logTag, errorConsumer));
+                        invokeWithoutMethodRetry(node, method, invoker, r, message, logTag, errorConsumer);
                     }
                 });
             } else {
                 if (retryTimes > 0){
                     RetryUtils.autoRetry(node, method, invoker.runnable(() -> node.applyClassLoaderContext(() -> invokePDKMethodPrivate(method, r, message, logTag, errorConsumer))));
                 }else {
-                    node.applyClassLoaderContext(() -> invokePDKMethodPrivate(method, r, message, logTag, errorConsumer));
+                    invokeWithoutMethodRetry(node, method, invoker, r, message, logTag, errorConsumer);
                 }
             }
         }finally {
@@ -196,6 +196,17 @@ public class PDKInvocationMonitor implements MemoryFetcher {
             }
         } finally {
             methodEnd(method, invokeId, theError, message, logTag);
+        }
+    }
+
+    private void invokeWithoutMethodRetry(Node node, PDKMethod method, PDKMethodInvoker invoker,
+                                          CommonUtils.AnyError operation, String message, String logTag,
+                                          Consumer<RuntimeException> errorConsumer) {
+        try {
+            node.applyClassLoaderContext(() -> invokePDKMethodPrivate(method, operation, message, logTag, errorConsumer));
+        } catch (RuntimeException failure) {
+            RetryUtils.throwIfTaskRetryOnly(failure, invoker);
+            throw failure;
         }
     }
 

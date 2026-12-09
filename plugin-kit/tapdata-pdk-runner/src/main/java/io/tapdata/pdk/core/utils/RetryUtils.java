@@ -2,6 +2,7 @@ package io.tapdata.pdk.core.utils;
 
 import io.tapdata.ErrorCodeConfig;
 import io.tapdata.ErrorCodeEntity;
+import io.tapdata.PDKExCode_10;
 import io.tapdata.entity.logger.TapLogger;
 import io.tapdata.exception.TapCodeException;
 import io.tapdata.exception.TapPdkBaseException;
@@ -57,6 +58,15 @@ public class RetryUtils extends CommonUtils {
 		return false;
 	}
 
+	public static void throwIfTaskRetryOnly(Throwable failure, PDKMethodInvoker invoker) {
+		Throwable codeFailure = matchThrowable(failure, TapCodeException.class);
+		if (codeFailure instanceof TapCodeException
+				&& PDKExCode_10.TASK_RETRY_ONLY.equals(((TapCodeException) codeFailure).getCode())) {
+			Optional.ofNullable(invoker.getStartRetry()).ifPresent(Runnable::run);
+			throw (TapCodeException) codeFailure;
+		}
+	}
+
 	public static void autoRetry(Node node, PDKMethod method, PDKMethodInvoker invoker) {
 		CommonUtils.AnyError runnable = invoker.getR();
 		String message = invoker.getMessage();
@@ -78,6 +88,7 @@ public class RetryUtils extends CommonUtils {
 				}
 				break;
 			} catch (Throwable errThrowable) {
+				throwIfTaskRetryOnly(errThrowable, invoker);
 				if (invoker.isEnableSkipErrorEvent()) {
 					if (errThrowable instanceof TapCodeException) {
 						String code = ((TapCodeException) errThrowable).getCode();
@@ -180,6 +191,7 @@ public class RetryUtils extends CommonUtils {
 				}
 				break;
 			} catch (Throwable errThrowable) {
+				throwIfTaskRetryOnly(errThrowable, invoker);
 				long retryTimes = invoker.getRetryTimes();
 				if (retryTimes > 0) {
 					boolean needDefaultRetry = needDefaultRetry(errThrowable);
