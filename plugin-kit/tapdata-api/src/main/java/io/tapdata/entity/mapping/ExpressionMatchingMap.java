@@ -182,6 +182,7 @@ public class ExpressionMatchingMap<T> {
             return null;
         T value = exactlyMatchMap.get(key.toLowerCase());
         if(value == null) {
+            TypeExprResult<T> firstUnconvertibleMatch = null;
             Set<String> prefixList = prefixTypeExprListMap.keySet();
             for(String prefix : prefixList) {
                 if(!key.toLowerCase().startsWith(prefix))
@@ -197,9 +198,16 @@ public class ExpressionMatchingMap<T> {
                     if(result == null)
                         continue;
                     valueFilter(result.getValue());
-                    return result;
+                    if (hasConvertibleParameters(result)) {
+                        return result;
+                    }
+                    if (firstUnconvertibleMatch == null) {
+                        firstUnconvertibleMatch = result;
+                    }
                 }
             }
+            // Preserve the existing conversion error when no candidate can handle the input.
+            return firstUnconvertibleMatch;
         } else {
             TypeExprResult<T> result = new TypeExprResult<>();
             result.setExpression(key);
@@ -207,7 +215,10 @@ public class ExpressionMatchingMap<T> {
             valueFilter(value);
             return result;
         }
-        return null;
+    }
+
+    protected boolean hasConvertibleParameters(TypeExprResult<T> result) {
+        return true;
     }
 
     private void valueFilter(T value) {
