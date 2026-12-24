@@ -21,7 +21,10 @@ import java.io.IOException;
 import java.sql.SQLRecoverableException;
 import java.sql.SQLTimeoutException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -58,21 +61,46 @@ public class RetryUtils extends CommonUtils {
 		return false;
 	}
 
-	public static void throwIfTaskRetryOnly(Throwable failure, PDKMethodInvoker invoker) {
-		Throwable codeFailure = matchThrowable(failure, TapCodeException.class);
-		if (codeFailure instanceof TapCodeException
-				&& PDKExCode_10.TASK_RETRY_ONLY.equals(((TapCodeException) codeFailure).getCode())) {
-			Optional.ofNullable(invoker.getStartRetry()).ifPresent(Runnable::run);
-			throw (TapCodeException) codeFailure;
+	public static TapCodeException taskRetryFailure(Throwable failure) {
+		Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
+			if (cause instanceof TapCodeException
+					&& PDKExCode_10.TASK_RETRY_ONLY.equals(((TapCodeException) cause).getCode())) {
+				return (TapCodeException) cause;
+			}
 		}
+		return null;
+	}
+
+	/** Returns true only when an asynchronous failure was delivered to its owner. */
+	public static boolean handleTaskRetryOnly(Throwable failure, PDKMethodInvoker invoker) {
+		TapCodeException taskFailure = taskRetryFailure(failure);
+		if (taskFailure == null) {
+			return false;
+		}
+		// End an existing method retry without reporting success or resetting the task window.
+		if (invoker.getDoRetry().getAndSet(false)) {
+			Optional.ofNullable(invoker.getRetryLifeCycle()).ifPresent(cycle -> cycle.exceededRetries(invoker.getRetryTimes()));
+			Optional.ofNullable(invoker.getClearFunctionRetry()).ifPresent(Runnable::run);
+		}
+		Optional.ofNullable(invoker.getStartRetry()).ifPresent(Runnable::run);
+		if (invoker.isAsync() && invoker.getErrorConsumer() != null) {
+			invoker.getErrorConsumer().accept(taskFailure);
+			return true;
+		}
+		throw taskFailure;
 	}
 
 	public static void autoRetry(Node node, PDKMethod method, PDKMethodInvoker invoker) {
+		autoRetry(node, method, invoker, false);
+	}
+
+	private static void autoRetry(Node node, PDKMethod method, PDKMethodInvoker invoker, boolean retrying) {
 		CommonUtils.AnyError runnable = invoker.getR();
 		String message = invoker.getMessage();
 		String logTag = invoker.getLogTag();
 		boolean async = invoker.isAsync();
-		AtomicBoolean doRetry = new AtomicBoolean(false);
+		AtomicBoolean doRetry = new AtomicBoolean(retrying);
 		invoker.setDoRetry(doRetry);
 		long retryPeriodSeconds = invoker.getRetryPeriodSeconds() <= 0 ? DEFAULT_RETRY_PERIOD_SECONDS : invoker.getRetryPeriodSeconds();
 		RetryLifeCycle retryLifeCycle = Optional.ofNullable(invoker.getRetryLifeCycle()).orElse(emptyRetryLifeCycle);
@@ -88,7 +116,9 @@ public class RetryUtils extends CommonUtils {
 				}
 				break;
 			} catch (Throwable errThrowable) {
-				throwIfTaskRetryOnly(errThrowable, invoker);
+				if (handleTaskRetryOnly(errThrowable, invoker)) {
+					return;
+				}
 				if (invoker.isEnableSkipErrorEvent()) {
 					if (errThrowable instanceof TapCodeException) {
 						String code = ((TapCodeException) errThrowable).getCode();
@@ -126,7 +156,7 @@ public class RetryUtils extends CommonUtils {
 					Optional.ofNullable(invoker.getStartRetry()).ifPresent(Runnable::run);
 					retryLifeCycle.startRetry(retryTimes, async, retryPeriodSeconds, TimeUnit.SECONDS, method.name());
 					if (async) {
-						ExecutorsManager.getInstance().getScheduledExecutorService().schedule(() -> autoRetry(node, method, invoker), retryPeriodSeconds, TimeUnit.SECONDS);
+						ExecutorsManager.getInstance().getScheduledExecutorService().schedule(() -> autoRetry(node, method, invoker, true), retryPeriodSeconds, TimeUnit.SECONDS);
 						break;
 					} else {
 						synchronized (invoker) {
@@ -171,11 +201,15 @@ public class RetryUtils extends CommonUtils {
 	}
 
 	public static void autoRetry(PDKMethod method, PDKMethodInvoker invoker) {
+		autoRetry(method, invoker, false);
+	}
+
+	private static void autoRetry(PDKMethod method, PDKMethodInvoker invoker, boolean retrying) {
 		CommonUtils.AnyError runnable = invoker.getR();
 		String message = invoker.getMessage();
 		String logTag = invoker.getLogTag();
 		boolean async = invoker.isAsync();
-		AtomicBoolean doRetry = new AtomicBoolean(false);
+		AtomicBoolean doRetry = new AtomicBoolean(retrying);
 		invoker.setDoRetry(doRetry);
 		long retryPeriodSeconds = invoker.getRetryPeriodSeconds() <= 0 ? DEFAULT_RETRY_PERIOD_SECONDS : invoker.getRetryPeriodSeconds();
 		RetryLifeCycle retryLifeCycle = Optional.ofNullable(invoker.getRetryLifeCycle()).orElse(emptyRetryLifeCycle);
@@ -191,7 +225,9 @@ public class RetryUtils extends CommonUtils {
 				}
 				break;
 			} catch (Throwable errThrowable) {
-				throwIfTaskRetryOnly(errThrowable, invoker);
+				if (handleTaskRetryOnly(errThrowable, invoker)) {
+					return;
+				}
 				long retryTimes = invoker.getRetryTimes();
 				if (retryTimes > 0) {
 					boolean needDefaultRetry = needDefaultRetry(errThrowable);
@@ -201,7 +237,7 @@ public class RetryUtils extends CommonUtils {
 					Optional.ofNullable(invoker.getStartRetry()).ifPresent(Runnable::run);
 					retryLifeCycle.startRetry(retryTimes, async, retryPeriodSeconds, TimeUnit.SECONDS, method.name());
 					if (async) {
-						ExecutorsManager.getInstance().getScheduledExecutorService().schedule(() -> autoRetry(method, invoker), retryPeriodSeconds, TimeUnit.SECONDS);
+						ExecutorsManager.getInstance().getScheduledExecutorService().schedule(() -> autoRetry(method, invoker, true), retryPeriodSeconds, TimeUnit.SECONDS);
 						break;
 					} else {
 						synchronized (invoker) {

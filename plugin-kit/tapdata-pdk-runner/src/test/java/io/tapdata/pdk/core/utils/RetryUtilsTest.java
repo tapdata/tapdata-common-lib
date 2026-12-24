@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -21,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -94,6 +97,93 @@ public class RetryUtilsTest {
         assertEquals(2, attempts.get());
         assertEquals(1, taskRetryStarts.get());
         assertEquals(1, taskRetryResets.get());
+    }
+
+    @Test
+    void syncConsumerCannotSwallowDerivedTaskFailure() {
+        TapCodeException failure = new TapCodeException(PDKExCode_10.TASK_RETRY_ONLY) {};
+        AtomicInteger starts = new AtomicInteger();
+        PDKMethodInvoker invoker = PDKMethodInvoker.create().startRetry(starts::incrementAndGet)
+                .errorConsumer(error -> { throw new AssertionError("unexpected method error"); })
+                .runnable(() -> { throw new TapCodeException("other", failure); });
+        assertSame(failure, assertThrows(TapCodeException.class, () -> PDKInvocationMonitor.invoke(
+                mock(Node.class, CALLS_REAL_METHODS), PDKMethod.TARGET_WRITE_RECORD, invoker)));
+        assertEquals(1, starts.get());
+    }
+
+    @Test
+    void legacySyncPropagatesTaskFailureButConsumesOrdinaryErrors() {
+        Node node = mock(Node.class, CALLS_REAL_METHODS);
+        TapCodeException failure = new TapCodeException(PDKExCode_10.TASK_RETRY_ONLY);
+        AtomicInteger consumed = new AtomicInteger();
+        PDKInvocationMonitor.invoke(node, PDKMethod.TARGET_WRITE_RECORD,
+                () -> { throw new IOException(); }, "test", e -> consumed.incrementAndGet());
+        assertSame(failure, assertThrows(TapCodeException.class, () -> PDKInvocationMonitor.invoke(node,
+                PDKMethod.TARGET_WRITE_RECORD, () -> { throw failure; }, "test", e -> consumed.incrementAndGet())));
+        assertEquals(1, consumed.get());
+    }
+
+    @Test
+    void asyncInvokerReportsTaskFailureAfterStartingWindow() throws Exception {
+        CompletableFuture<RuntimeException> result = new CompletableFuture<>();
+        TapCodeException failure = new TapCodeException(PDKExCode_10.TASK_RETRY_ONLY);
+        AtomicInteger starts = new AtomicInteger();
+        PDKInvocationMonitor.invoke(mock(Node.class, CALLS_REAL_METHODS), PDKMethod.TARGET_WRITE_RECORD,
+                PDKMethodInvoker.create().async(true).startRetry(starts::incrementAndGet)
+                        .errorConsumer(result::complete).runnable(() -> { throw failure; }));
+        assertSame(failure, result.get(5, TimeUnit.SECONDS));
+        assertEquals(1, starts.get());
+    }
+
+    @Test
+    void legacyAsyncReportsTaskFailureWithoutSchedulingRetry() throws Exception {
+        CompletableFuture<RuntimeException> result = new CompletableFuture<>();
+        TapCodeException failure = new TapCodeException(PDKExCode_10.TASK_RETRY_ONLY);
+        AtomicInteger attempts = new AtomicInteger();
+        PDKInvocationMonitor.invoke(mock(Node.class, CALLS_REAL_METHODS), PDKMethod.TARGET_WRITE_RECORD,
+                () -> { attempts.incrementAndGet(); throw failure; }, null, "test", result::complete, true, 3, 1);
+        assertSame(failure, result.get(5, TimeUnit.SECONDS));
+        assertEquals(1, attempts.get());
+    }
+
+    @Test
+    void taskFailureEndsActiveMethodRetryWithoutResettingTaskWindow() {
+        RetryLifeCycle cycle = mock(RetryLifeCycle.class);
+        AtomicInteger cleared = new AtomicInteger();
+        AtomicInteger attempts = new AtomicInteger();
+        TapCodeException failure = new TapCodeException(PDKExCode_10.TASK_RETRY_ONLY);
+        PDKMethodInvoker invoker = PDKMethodInvoker.create().retryTimes(1).retryPeriodSeconds(1)
+                .retryLifeCycle(cycle).clearFunctionRetry(cleared::incrementAndGet)
+                .resetRetry(() -> { throw new AssertionError("task window reset"); })
+                .runnable(() -> {
+                    if (attempts.incrementAndGet() == 1) throw new IOException();
+                    throw failure;
+                });
+        assertSame(failure, assertThrows(TapCodeException.class,
+                () -> RetryUtils.autoRetry(PDKMethod.TARGET_WRITE_RECORD, invoker)));
+        verify(cycle).exceededRetries(0L);
+        assertEquals(1, cleared.get());
+        assertEquals(2, attempts.get());
+    }
+
+    @Test
+    void scheduledRetryDeliversTaskFailureAndClearsMethodState() throws Exception {
+        RetryLifeCycle cycle = mock(RetryLifeCycle.class);
+        CompletableFuture<RuntimeException> result = new CompletableFuture<>();
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicInteger cleared = new AtomicInteger();
+        TapCodeException failure = new TapCodeException(PDKExCode_10.TASK_RETRY_ONLY);
+        PDKMethodInvoker invoker = PDKMethodInvoker.create().async(true).retryTimes(2).retryPeriodSeconds(1)
+                .retryLifeCycle(cycle).clearFunctionRetry(cleared::incrementAndGet)
+                .errorConsumer(result::complete).runnable(() -> {
+                    if (attempts.incrementAndGet() == 1) throw new IOException();
+                    throw failure;
+                });
+        RetryUtils.autoRetry(PDKMethod.TARGET_WRITE_RECORD, invoker);
+        assertSame(failure, result.get(5, TimeUnit.SECONDS));
+        verify(cycle).exceededRetries(1L);
+        assertEquals(1, cleared.get());
+        assertEquals(2, attempts.get());
     }
 
     @Nested

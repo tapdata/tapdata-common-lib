@@ -113,18 +113,18 @@ public class PDKInvocationMonitor implements MemoryFetcher {
             ExecutorsManager.getInstance().getExecutorService().execute(() -> {
                 if(contextClassLoader != null)
                     Thread.currentThread().setContextClassLoader(contextClassLoader);
-                if(retryTimes > 0) {
-                    CommonUtils.autoRetryAsync(() ->
-                            node.applyClassLoaderContext(() ->
-                                    invokePDKMethodPrivate(method, r, message, logTag, errorConsumer)), logTag, message, retryTimes, retryPeriodSeconds);
-                } else {
-                    node.applyClassLoaderContext(() -> invokePDKMethodPrivate(method, r, message, logTag, errorConsumer));
-                }
+                CommonUtils.AnyError operation = () -> node.applyClassLoaderContext(() ->
+                        invokePDKMethodPrivate(method, r, message, logTag, errorConsumer));
+                CommonUtils.autoRetryAsync(operation, logTag, message, retryTimes, retryPeriodSeconds, errorConsumer);
             });
         } else {
             node.applyClassLoaderContext(() -> invokePDKMethodPrivate(method, r, message, logTag, errorConsumer));
         }
     }
+    /**
+     * Async callers must supply an errorConsumer to receive terminal task failures.
+     * Only the invoker overload owns a task retry window.
+     */
     public void invokePDKMethod(Node node, PDKMethod method, PDKMethodInvoker invoker) {
         CommonUtils.AnyError r = invoker.getR();
         final String message = invoker.getMessage();
@@ -165,6 +165,7 @@ public class PDKInvocationMonitor implements MemoryFetcher {
             r.run();
         } catch(CoreException coreException) {
             theError = coreException;
+            propagateTaskFailure(coreException, method, message, logTag, errorConsumer);
 
             if(errorConsumer != null) {
                 errorConsumer.accept(coreException);
@@ -175,6 +176,7 @@ public class PDKInvocationMonitor implements MemoryFetcher {
             }
         } catch(Throwable throwable) {
             theError = throwable;
+            propagateTaskFailure(throwable, method, message, logTag, errorConsumer);
             TapCodeException tapCodeException;
             Throwable matchThrowable = CommonUtils.matchThrowable(throwable, TapCodeException.class);
             if (null != matchThrowable) {
@@ -199,13 +201,27 @@ public class PDKInvocationMonitor implements MemoryFetcher {
         }
     }
 
+    // A synchronous consumer must not swallow the signal before the retry owner sees it.
+    private void propagateTaskFailure(Throwable failure, PDKMethod method, String message, String logTag,
+                                      Consumer<RuntimeException> errorConsumer) {
+        TapCodeException taskFailure = RetryUtils.taskRetryFailure(failure);
+        if (taskFailure != null) {
+            if (errorConsumer == null && errorListener != null) {
+                errorListener.accept(describeError(method, failure, message, logTag));
+            }
+            throw taskFailure;
+        }
+    }
+
     private void invokeWithoutMethodRetry(Node node, PDKMethod method, PDKMethodInvoker invoker,
                                           CommonUtils.AnyError operation, String message, String logTag,
                                           Consumer<RuntimeException> errorConsumer) {
         try {
             node.applyClassLoaderContext(() -> invokePDKMethodPrivate(method, operation, message, logTag, errorConsumer));
         } catch (RuntimeException failure) {
-            RetryUtils.throwIfTaskRetryOnly(failure, invoker);
+            if (RetryUtils.handleTaskRetryOnly(failure, invoker)) {
+                return;
+            }
             throw failure;
         }
     }
