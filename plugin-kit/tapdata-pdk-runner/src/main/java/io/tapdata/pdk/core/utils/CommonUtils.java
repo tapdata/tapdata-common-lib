@@ -125,13 +125,26 @@ public class CommonUtils {
     }
 
     public static void autoRetryAsync(AnyError runnable, String tag, String message, long times, long periodSeconds) {
+        autoRetryAsync(runnable, tag, message, times, periodSeconds, null);
+    }
+
+    public static void autoRetryAsync(AnyError runnable, String tag, String message, long times,
+                                      long periodSeconds, Consumer<RuntimeException> errorConsumer) {
         try {
             runnable.run();
         } catch(Throwable throwable) {
+            TapCodeException taskFailure = RetryUtils.taskRetryFailure(throwable);
+            if (taskFailure != null) {
+                if (errorConsumer == null) {
+                    throw taskFailure;
+                }
+                errorConsumer.accept(taskFailure);
+                return;
+            }
             TapLogger.info(tag, "AutoRetryAsync info: retry times ({}) | periodSeconds ({}). Please wait...\\n\"", message, times, periodSeconds);
             if(times > 0) {
                 ExecutorsManager.getInstance().getScheduledExecutorService().schedule(() -> {
-                    autoRetryAsync(runnable, tag, message, times - 1, periodSeconds);
+                    autoRetryAsync(runnable, tag, message, times - 1, periodSeconds, errorConsumer);
                 }, periodSeconds, TimeUnit.SECONDS);
             } else {
                 Throwable matchThrowable = matchThrowable(throwable, TapCodeException.class);
