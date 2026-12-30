@@ -1,5 +1,7 @@
 package io.tapdata.pdk.core.api.impl.serialize;
 
+import io.tapdata.entity.error.CoreException;
+import io.tapdata.entity.error.TapAPIErrorCodes;
 import io.tapdata.entity.utils.ObjectSerializable;
 import io.tapdata.pdk.core.api.impl.JsonParserImpl;
 import org.bson.BsonBinary;
@@ -17,6 +19,7 @@ import java.lang.reflect.Field;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -38,7 +41,9 @@ class ObjectSerializableImplV2BsonTest {
         for (byte type : new byte[]{0, 4, (byte) 0x80, (byte) 0xff}) {
             for (byte[] data : new byte[][]{{64}, {}, {0, -1, 127, -128}}) {
                 BsonDocument token = idle.clone().append("_typeBits", new BsonBinary(type, data));
-                Map<?, ?> envelope = Map.of("cdcOffset", token, "mongo_cdc_offset_flag", true);
+                Map<String, Object> envelope = new LinkedHashMap<>();
+                envelope.put("cdcOffset", token);
+                envelope.put("mongo_cdc_offset_flag", true);
                 Map<?, ?> restored = (Map<?, ?>) codec.toObject(codec.fromObject(envelope), null, true);
                 BsonDocument actual = (BsonDocument) restored.get("cdcOffset");
                 assertIterableEquals(token.keySet(), actual.keySet());
@@ -61,24 +66,31 @@ class ObjectSerializableImplV2BsonTest {
 
     @Test
     void readsOldJsonUsingTheConnectorClassLoader() throws Exception {
-        URL driver = BsonBinary.class.getProtectionDomain().getCodeSource().getLocation();
-        try (URLClassLoader plugin = new URLClassLoader(new URL[]{driver}, null)) {
+        URL resource = BsonBinary.class.getResource("BsonBinary.class");
+        assertNotNull(resource, "BSON driver class resource is required for the isolated loader");
+        URL driver = new URL(resource, "../../");
+        try (URLClassLoader first = new URLClassLoader(new URL[]{driver}, null);
+             URLClassLoader second = new URLClassLoader(new URL[]{driver}, null)) {
             byte[] bytes = legacyBinary("{\"bsonType\":\"BINARY\",\"data\":\"QA==\",\"type\":0}");
-            Object restored = codec.toObject(bytes, new ObjectSerializable.ToObjectOptions().classLoader(plugin), true);
-            assertSame(plugin.loadClass("org.bson.BsonBinary"), restored.getClass());
-            assertArrayEquals(new byte[]{64}, (byte[]) restored.getClass().getMethod("getData").invoke(restored));
+            for (ClassLoader plugin : new ClassLoader[]{first, second, first}) {
+                Object restored = codec.toObject(bytes, new ObjectSerializable.ToObjectOptions().classLoader(plugin), true);
+                assertSame(plugin.loadClass("org.bson.BsonBinary"), restored.getClass());
+                assertArrayEquals(new byte[]{64}, (byte[]) restored.getClass().getMethod("getData").invoke(restored));
+            }
             assertEquals(new BsonBinary(new byte[]{64}), codec.toObject(bytes));
         }
     }
 
     @Test
     void rejectsMalformedBinaryWithoutEchoingPayload() throws Exception {
-        for (String json : new String[]{"{}", "{\"type\":0}", "{\"data\":\"QA==\"}",
+        for (String json : new String[]{"{\"type\":0,\"data\":\"private-value", "null", "{}", "{\"type\":0}", "{\"data\":\"QA==\"}",
                 "{\"type\":256,\"data\":\"QA==\"}", "{\"type\":1.5,\"data\":\"QA==\"}",
                 "{\"type\":0,\"data\":123}", "{\"type\":0,\"data\":\"private-value!\"}"}) {
             byte[] bytes = legacyBinary(json);
-            IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> codec.toObject(bytes));
+            CoreException error = assertThrows(CoreException.class, () -> codec.toObject(bytes));
+            assertEquals(TapAPIErrorCodes.PARSE_DOCUMENT_FAILED, error.getCode());
             assertFalse(error.getMessage().contains("private-value"));
+            assertNull(error.getCause(), "The original parser exception may include stored offset data");
         }
     }
 
