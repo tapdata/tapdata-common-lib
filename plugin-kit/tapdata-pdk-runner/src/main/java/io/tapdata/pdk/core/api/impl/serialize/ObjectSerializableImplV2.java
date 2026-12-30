@@ -476,6 +476,9 @@ public class ObjectSerializableImplV2 implements ObjectSerializable {
 				dis.readFully(jsonBytes);
 				String content = new String(jsonBytes, StandardCharsets.UTF_8);
 				Class<?> clazz = findClass(options, className);
+				if ("org.bson.BsonBinary".equals(className)) {
+					return readBsonBinary(content, clazz);
+				}
 				return jsonParser.fromJson(content, clazz);
 			case TYPE_SERIALIZABLE:
 				try(ObjectInputStream oos = new ObjectInputStreamEx(dis, options)) {
@@ -566,6 +569,24 @@ public class ObjectSerializableImplV2 implements ObjectSerializable {
 				return new Timestamp(dis.readLong());
 		}
 		return null;
+	}
+
+	// Existing TYPE_JSON offsets contain a signed BSON subtype and Base64 bytes.
+	// Letting Fastjson choose a constructor can select the unrelated UUID overload.
+	private Object readBsonBinary(String content, Class<?> binaryClass) {
+		Map<?, ?> fields = jsonParser.fromJson(content, Map.class);
+		Object type = fields == null ? null : fields.get("type");
+		if (!(type instanceof Integer) || (int) type < Byte.MIN_VALUE || (int) type > Byte.MAX_VALUE
+				|| !(fields.get("data") instanceof String)) {
+			throw new IllegalArgumentException("Invalid BsonBinary type or data");
+		}
+		byte[] bytes = Base64.getDecoder().decode((String) fields.get("data"));
+		try {
+			// Use the class resolved for this connector, not a cached constructor from another plugin.
+			return binaryClass.getConstructor(byte.class, byte[].class).newInstance(((Integer) type).byteValue(), bytes);
+		} catch (ReflectiveOperationException e) {
+			throw new IllegalStateException("Cannot construct BsonBinary from subtype and bytes", e);
+		}
 	}
 
 	private Class<?> findClass(ToObjectOptions options, String className) {
