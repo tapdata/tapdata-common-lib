@@ -64,6 +64,17 @@ public class ObjectSerializableImplV2 implements ObjectSerializable {
 
 	private static final byte VERSION = -128; //greater the newer
 	private static final String TAG = ObjectSerializableImplV2.class.getSimpleName();
+	// Key by the resolved class so plugin class loaders stay isolated and can be unloaded.
+	private static final ClassValue<Constructor<?>> BSON_BINARY_CONSTRUCTORS = new ClassValue<Constructor<?>>() {
+		@Override
+		protected Constructor<?> computeValue(Class<?> type) {
+			try {
+				return type.getConstructor(byte.class, byte[].class);
+			} catch (NoSuchMethodException | SecurityException e) {
+				throw new CoreException(TapAPIErrorCodes.ERROR_CREATE_CLASS_FAILED, "Cannot access BsonBinary constructor");
+			}
+		}
+	};
 	private Class<?> documentClass;
 	private Method documentParseMethod;
 	private Constructor objectIdConstructor;
@@ -476,6 +487,9 @@ public class ObjectSerializableImplV2 implements ObjectSerializable {
 				dis.readFully(jsonBytes);
 				String content = new String(jsonBytes, StandardCharsets.UTF_8);
 				Class<?> clazz = findClass(options, className);
+				if ("org.bson.BsonBinary".equals(className)) {
+					return readBsonBinary(content, clazz);
+				}
 				return jsonParser.fromJson(content, clazz);
 			case TYPE_SERIALIZABLE:
 				try(ObjectInputStream oos = new ObjectInputStreamEx(dis, options)) {
@@ -566,6 +580,34 @@ public class ObjectSerializableImplV2 implements ObjectSerializable {
 				return new Timestamp(dis.readLong());
 		}
 		return null;
+	}
+
+	// Existing TYPE_JSON offsets contain a signed BSON subtype and Base64 bytes.
+	// Letting Fastjson choose a constructor can select the unrelated UUID overload.
+	private Object readBsonBinary(String content, Class<?> binaryClass) {
+		Map<?, ?> fields;
+		try {
+			fields = jsonParser.fromJson(content, Map.class);
+		} catch (RuntimeException e) {
+			// Parser exceptions may contain the stored offset. Do not retain them as causes.
+			throw new CoreException(TapAPIErrorCodes.PARSE_DOCUMENT_FAILED, "Invalid BsonBinary JSON");
+		}
+		Object type = fields == null ? null : fields.get("type");
+		if (!(type instanceof Integer) || (int) type < Byte.MIN_VALUE || (int) type > Byte.MAX_VALUE
+				|| !(fields.get("data") instanceof String)) {
+			throw new CoreException(TapAPIErrorCodes.PARSE_DOCUMENT_FAILED, "Invalid BsonBinary type or data");
+		}
+		byte[] bytes;
+		try {
+			bytes = Base64.getDecoder().decode((String) fields.get("data"));
+		} catch (IllegalArgumentException e) {
+			throw new CoreException(TapAPIErrorCodes.PARSE_DOCUMENT_FAILED, "Invalid BsonBinary Base64 data");
+		}
+		try {
+			return BSON_BINARY_CONSTRUCTORS.get(binaryClass).newInstance(((Integer) type).byteValue(), bytes);
+		} catch (ReflectiveOperationException e) {
+			throw new CoreException(TapAPIErrorCodes.ERROR_CREATE_CLASS_FAILED, "Cannot construct BsonBinary");
+		}
 	}
 
 	private Class<?> findClass(ToObjectOptions options, String className) {
